@@ -17,6 +17,8 @@ export type DraftStatus =
   | 'unknown'
 
 export interface Settings {
+  pattern: import('../../src/prefix').PrefixMode
+  startsWith: string
   enabled: boolean
   allowDelete: boolean
   defaultDomain: string
@@ -31,6 +33,9 @@ export interface Account {
   name: string
   unread: number
   primary: boolean
+  source: string
+  sourceName: string
+  callers: {id:string,name:string}[]
   managed: boolean
   group: string
 }
@@ -118,8 +123,8 @@ export const PERMISSION_LIST: PermissionMeta[] = [
   },
   {
     key: 'send',
-    label: '发件草稿',
-    desc: '创建或提交待审批的发件草稿'
+    label: '直接发信',
+    desc: '立即发出邮件，也可以保存和发送草稿'
   },
   {
     key: 'attachment',
@@ -163,10 +168,10 @@ export const DRAFT_STATUS_META: Record<
   DraftStatus,
   { label: string; tone: 'neutral' | 'warning' | 'success' | 'danger' | 'info' }
 > = {
-  pending: { label: '待审批', tone: 'warning' },
+  pending: { label: '历史草稿', tone: 'warning' },
   draft: { label: '草稿', tone: 'neutral' },
   sending: { label: '发送中', tone: 'info' },
   sent: { label: '已发送', tone: 'success' },
-  rejected: { label: '已拒绝', tone: 'danger' },
+  rejected: { label: '已取消', tone: 'danger' },
   unknown: { label: '未知状态', tone: 'neutral' }
 }

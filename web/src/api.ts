@@ -176,15 +176,15 @@ export function postManageInbox(
   })
 }
 
-export interface DecisionPayload {
+export interface DraftAction {
   id: string
-  action: 'approve' | 'reject' | 'submit'
+  action: 'send' | 'cancel'
 }
 
-export function postDecision(
-  payload: DecisionPayload
+export function postDraftAction(
+  payload: DraftAction
 ): Promise<{ ok: boolean }> {
-  return requestJson<{ ok: boolean }>('/api/decision', {
+  return requestJson<{ ok: boolean }>('/api/drafts', {
     method: 'POST',
     body: JSON.stringify(payload)
   })

@@ -2,7 +2,6 @@
 import { computed, reactive, ref, watch } from 'vue'
 import {
   AlertTriangle,
-  CheckCircle2,
   FileCheck2,
   Loader2,
   Paperclip,
@@ -16,7 +15,7 @@ import {
   type Draft,
   type DraftStatus
 } from '../types'
-import { ApiError, postDecision } from '../api'
+import { ApiError, postDraftAction } from '../api'
 import {
   findAccountEmail,
   formatDateTime,
@@ -75,11 +74,11 @@ const statusCounts = computed(() => {
 const filterTabs = computed<{ key: FilterStatus; label: string }[]>(() => {
   const tabs: { key: FilterStatus; label: string }[] = [
     { key: 'all', label: '全部' },
-    { key: 'pending', label: '待审批' },
+    { key: 'pending', label: '历史草稿' },
     { key: 'draft', label: '草稿' },
     { key: 'sending', label: '发送中' },
     { key: 'sent', label: '已发送' },
-    { key: 'rejected', label: '已拒绝' }
+    { key: 'rejected', label: '已取消' }
   ]
   if (statusCounts.value.unknown > 0) {
     tabs.push({ key: 'unknown', label: '未知' })
@@ -119,57 +118,27 @@ function badgeClass(status: DraftStatus): string {
   return ''
 }
 
-// Confirmation modal for approve / reject / submit
-const decisionModal = reactive<{
+const draftModal = reactive<{
   open: boolean
   draft: Draft | null
-  action: 'approve' | 'reject' | 'submit'
-  confirmedHumanCheck: boolean
+  action: 'send' | 'cancel'
   submitting: boolean
-}>({
-  open: false,
-  draft: null,
-  action: 'approve',
-  confirmedHumanCheck: false,
-  submitting: false
-})
+}>({ open: false, draft: null, action: 'send', submitting: false })
 
-function openDecisionModal(draft: Draft, action: 'approve' | 'reject' | 'submit') {
-  decisionModal.draft = draft
-  decisionModal.action = action
-  decisionModal.confirmedHumanCheck = false
-  decisionModal.open = true
+function openDraftModal(draft: Draft, action: 'send' | 'cancel') {
+  Object.assign(draftModal,{draft,action,open:true})
 }
 
-const decisionTitle = computed(() => {
-  if (decisionModal.action === 'approve') return '人工确认并发送邮件'
-  if (decisionModal.action === 'reject') return '确认拒绝该发件请求'
-  return '提交草稿进入审批'
-})
-
-const canConfirmDecision = computed(() => {
-  if (decisionModal.submitting) return false
-  if (decisionModal.action === 'approve') {
-    return decisionModal.confirmedHumanCheck
-  }
-  return true
-})
-
-async function submitDecision() {
-  if (!decisionModal.draft || !canConfirmDecision.value) return
-  decisionModal.submitting = true
+async function submitDraftAction() {
+  if (!draftModal.draft || draftModal.submitting) return
+  draftModal.submitting = true
   try {
-    await postDecision({
-      id: decisionModal.draft.id,
-      action: decisionModal.action
+    await postDraftAction({
+      id: draftModal.draft.id,
+      action: draftModal.action
     })
-    const actionText =
-      decisionModal.action === 'approve'
-        ? '已批准并触发发送'
-        : decisionModal.action === 'reject'
-          ? '已拒绝该发件请求'
-          : '草稿已提交审批'
-    decisionModal.open = false
+    const actionText = draftModal.action === 'send' ? '邮件已发送' : '已取消草稿'
+    draftModal.open = false
     toast.success(actionText)
     await emit('refresh')
   } catch (err) {
@@ -179,11 +148,12 @@ async function submitDecision() {
         return
       }
       toast.error(err.message)
+      await emit('refresh')
     } else {
-      toast.error('处理审批操作失败')
+      toast.error('更新草稿失败')
     }
   } finally {
-    decisionModal.submitting = false
+    draftModal.submitting = false
   }
 }
 </script>
@@ -212,10 +182,10 @@ async function submitDecision() {
           <FileCheck2 :size="18" />
         </div>
         <div class="empty-state-title">
-          {{ state.drafts.length === 0 ? '暂无草稿或发件审批' : '当前状态下无记录' }}
+          {{ state.drafts.length === 0 ? '暂无草稿或发件记录' : '当前状态下无记录' }}
         </div>
         <div class="empty-state-desc">
-          所有由 MCP 客户端创建的发件草稿与待审批外发邮件都将在此集中核验。
+          通过客户端发送的邮件和保存的草稿会显示在这里。
         </div>
       </div>
     </div>
@@ -284,34 +254,16 @@ async function submitDecision() {
             v-if="activeDraft.status === 'pending' || activeDraft.status === 'draft'"
             class="detail-actions"
           >
-            <button
-              v-if="activeDraft.status === 'draft'"
-              type="button"
-              class="btn"
-              @click="openDecisionModal(activeDraft, 'submit')"
-            >
-              <Send :size="14" />
-              <span>提交审批</span>
+            <button type="button" class="btn btn-primary" :disabled="!state.settings.enabled" @click="openDraftModal(activeDraft,'send')">
+              <Send :size="14" /> 发送草稿
             </button>
-            <button
-              type="button"
-              class="btn btn-primary"
-              @click="openDecisionModal(activeDraft, 'approve')"
-            >
-              <CheckCircle2 :size="14" />
-              <span>批准并发送</span>
-            </button>
-            <button
-              type="button"
-              class="btn btn-danger-ghost"
-              @click="openDecisionModal(activeDraft, 'reject')"
-            >
-              <XCircle :size="14" />
-              <span>拒绝</span>
+            <button type="button" class="btn btn-danger-ghost" @click="openDraftModal(activeDraft,'cancel')">
+              <XCircle :size="14" /> 取消草稿
             </button>
           </div>
         </div>
 
+        <div v-if="activeDraft.status==='unknown'" class="callout callout-warning">投递结果未确认，请先核对原邮箱已发送记录，避免重复发送。</div>
         <div class="detail-meta-grid">
           <div class="meta-row">
             <span class="meta-key">发件邮箱</span>
@@ -363,116 +315,17 @@ async function submitDecision() {
       </div>
     </div>
 
-    <!-- Human Confirmation Modal -->
-    <BaseModal
-      :open="decisionModal.open"
-      :title="decisionTitle"
-      width="md"
-      @close="decisionModal.open = false"
-    >
-      <template v-if="decisionModal.draft">
-        <div
-          v-if="decisionModal.action === 'approve'"
-          class="callout callout-warning"
-        >
-          <AlertTriangle :size="17" class="callout-icon" />
-          <div>
-            批准后将立即通过对应邮箱发出邮件，发出后无法撤回。请在发送前再次确认发件人、收件人与完整正文。
-          </div>
-        </div>
-
-        <div
-          v-else-if="decisionModal.action === 'reject'"
-          class="callout callout-danger"
-        >
-          <AlertTriangle :size="17" class="callout-icon" />
-          <div>
-            拒绝后该发件请求将被标记为「已拒绝」，不会向外发送邮件。
-          </div>
-        </div>
-
-        <div v-else class="callout callout-info">
-          <Send :size="16" class="callout-icon" />
-          <div>
-            将该草稿状态流转为「待审批」，提交后可由管理员复核并批准发送。
-          </div>
-        </div>
-
-        <div class="confirm-summary">
-          <div class="summary-line">
-            <span class="summary-key">发件邮箱</span>
-            <span class="mono">
-              {{ findAccountEmail(state.accounts, decisionModal.draft.accountId) }}
-            </span>
-          </div>
-          <div class="summary-line">
-            <span class="summary-key">收件人</span>
-            <span class="mono">{{ decisionModal.draft.to.join(', ') || '—' }}</span>
-          </div>
-          <div class="summary-line">
-            <span class="summary-key">主题</span>
-            <span>{{ decisionModal.draft.subject || '（无主题）' }}</span>
-          </div>
-          <div
-            v-if="decisionModal.draft.attachments?.length"
-            class="summary-line"
-          >
-            <span class="summary-key">附件</span>
-            <span>
-              {{ decisionModal.draft.attachments.map((a) => a.name).join('、') }}
-            </span>
-          </div>
-        </div>
-
-        <div v-if="decisionModal.action === 'approve'" class="confirm-body-preview">
-          <div class="preview-caption">完整正文复核</div>
-          <div class="preview-scroll">{{ decisionModal.draft.text || '（正文为空）' }}</div>
-        </div>
-
-        <label
-          v-if="decisionModal.action === 'approve'"
-          class="human-check-box"
-        >
-          <input
-            v-model="decisionModal.confirmedHumanCheck"
-            type="checkbox"
-          />
-          <span>我已人工核对收件人、附件与完整正文内容，确认立即发送</span>
-        </label>
-      </template>
-
+    <BaseModal :open="draftModal.open" :title="draftModal.action==='send'?'发送草稿':'取消草稿'" width="sm" @close="draftModal.open=false">
+      <div class="callout callout-warning">
+        <AlertTriangle :size="17" class="callout-icon" />
+        <span v-if="draftModal.action==='send'">立即发送《{{ draftModal.draft?.subject }}》至 {{ draftModal.draft?.to.join(', ') }}，发出后无法撤回。</span>
+        <span v-else>取消后将不能再发送这份草稿。</span>
+      </div>
       <template #footer>
-        <button
-          type="button"
-          class="btn"
-          :disabled="decisionModal.submitting"
-          @click="decisionModal.open = false"
-        >
-          取消
-        </button>
-        <button
-          type="button"
-          class="btn"
-          :class="
-            decisionModal.action === 'reject'
-              ? 'btn-danger'
-              : 'btn-primary'
-          "
-          :disabled="!canConfirmDecision"
-          @click="submitDecision"
-        >
-          <Loader2 v-if="decisionModal.submitting" :size="14" class="spin" />
-          <span>
-            {{
-              decisionModal.submitting
-                ? '处理中...'
-                : decisionModal.action === 'approve'
-                  ? '确认发送'
-                  : decisionModal.action === 'reject'
-                    ? '确认拒绝'
-                    : '确认提交'
-            }}
-          </span>
+        <button type="button" class="btn" :disabled="draftModal.submitting" @click="draftModal.open=false">返回</button>
+        <button type="button" class="btn btn-primary" :disabled="draftModal.submitting" @click="submitDraftAction">
+          <Loader2 v-if="draftModal.submitting" :size="14" class="spin" />
+          {{ draftModal.action==='send'?'立即发送':'确认取消' }}
         </button>
       </template>
     </BaseModal>
@@ -690,76 +543,6 @@ async function submitDecision() {
   font-size: 13.5px;
   color: var(--text-primary);
   min-height: 160px;
-}
-
-.confirm-summary {
-  padding: 12px 14px;
-  border-radius: 9px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  font-size: 13px;
-}
-
-.summary-line {
-  display: grid;
-  grid-template-columns: 74px minmax(0, 1fr);
-  gap: 8px;
-  word-break: break-word;
-}
-
-.summary-key {
-  color: var(--text-muted);
-  font-size: 12.5px;
-}
-
-.confirm-body-preview {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.preview-caption {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-muted);
-}
-
-.preview-scroll {
-  max-height: 200px;
-  overflow-y: auto;
-  padding: 12px 13px;
-  border-radius: 8px;
-  border: 1px solid var(--border-subtle);
-  background: var(--code-bg);
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-size: 13px;
-  line-height: 1.6;
-}
-
-.human-check-box {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 11px 13px;
-  border-radius: 9px;
-  border: 1px solid var(--warning-border);
-  background: var(--warning-soft);
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.human-check-box input[type='checkbox'] {
-  margin-top: 3px;
-  accent-color: var(--accent);
-  width: 15px;
-  height: 15px;
-  flex-shrink: 0;
 }
 
 @media (max-width: 980px) {

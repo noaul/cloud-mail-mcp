@@ -1,20 +1,33 @@
 """Run after npm run build. Local fixtures only, no network requests."""
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-import json, os
+import os, re
 root=Path(__file__).resolve().parent.parent
 dist=root/"web"/"dist"
 state={"endpoint":"https://mails.uov.me/mcp","settings":{"enabled":True,"allowDelete":False,"defaultDomain":"example.org","createLimit":20,"sendLimit":30,"randomLength":10},"domains":["example.net","example.org"],"accounts":[{"id":1,"name":"主账号","email":"root@example.org","primary":True,"managed":False,"unread":1,"group":""},{"id":2,"name":"测试","email":"example@example.org","primary":False,"managed":True,"unread":5,"group":"归档"}],"clients":[],"drafts":[],"logs":[],"stats":{"calls":0,"created":1,"sent":0}}
+state["accounts"][0].update(source="primary",sourceName="主账号",callers=[])
+state["accounts"][1].update(source="desktop",sourceName="Codex",callers=[{"id":"phone","name":"手机"}])
+state["accounts"].append(dict(id=3,name="个人",email="manual@example.net",primary=False,managed=False,
+    unread=0,group="手动创建",source="manual",sourceName="原邮箱手动创建",callers=[{"id":"desktop","name":"Codex"}]))
+state["drafts"]=[dict(id="demo",accountId=2,to=["sample@example.org"],subject="草稿",text="local",created=1234,status="draft")]
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.environ.get('MCP_TEST_BROWSER'))
     for width in (390,1366):
         page=browser.new_page(viewport={"width":width,"height":860})
         errors=[]
+        page.set_default_timeout(4000)
+        state["settings"].update(pattern="mixed",startsWith="",randomLength=10)
+        posts=[]
         page.on("pageerror",lambda error: errors.append(str(error)))
         def intercept(route):
             url=route.request.url
             if url.endswith('/api/state'):
                 route.fulfill(json=state)
+            elif url.endswith(('/api/settings','/api/inboxes','/api/drafts')):
+                posts.append(route.request.post_data_json)
+                if url.endswith('/api/settings'):
+                    state["settings"].update(posts[-1])
+                route.fulfill(json={"ok":True})
             elif '/assets/' in url:
                 route.fulfill(path=dist/'assets'/url.split('/')[-1])
             elif url=='https://mails.uov.me/':
@@ -29,9 +42,62 @@ with sync_playwright() as p:
             assert page.evaluate("document.documentElement.scrollWidth")<=width, (width,tab)
             if tab=="inboxes":
                 assert page.get_by_role('button',name='删除',exact=True).last.is_disabled()
+                assert page.locator(".search-box").bounding_box()["width"]>=200
+                if width<500:
+                    assert page.locator(".table-wrap").evaluate("(t)=>t.scrollWidth<=t.clientWidth")
+                field=lambda name: page.get_by_label(name,exact=True)
+                rows=page.locator(".email-copy-btn")
+                field("按创建客户端筛选").select_option("desktop")
+                field("按调用客户端筛选").select_option("phone")
+                field("按邮箱后缀筛选").select_option("example.org")
+                assert rows.count()==1 and "example@example.org" in rows.first.inner_text()
+                field("按邮箱后缀筛选").select_option("example.net")
+                assert rows.count()==0
+                page.get_by_text("重置筛选").click()
+                assert rows.count()==3
+                field("按分组筛选").select_option("手动创建")
+                assert rows.count()==1 and 'manual@example.net' in rows.first.inner_text()
+                page.get_by_text("重置筛选").click()
+                if os.getenv("MCP_TEST_SCREEN"):
+                    page.screenshot(path=str(Path(os.environ["MCP_TEST_SCREEN"])/f"filters-{width}.png"))
                 page.get_by_role('button',name='创建邮箱',exact=True).first.click(timeout=3000)
                 assert page.locator('#inbox-domain').input_value(timeout=3000)=='example.org'
-                page.keyboard.press("Escape")
+                assert page.locator("#inbox-group").input_value()=="手动创建"
+                field("前缀总长度").fill("5")
+                field("固定开头").fill("ViP")
+                field("生成规则").select_option("repeatDigits")
+                page.get_by_text("换一个").click()
+                preview=page.locator(".preview-value").inner_text()
+                assert re.fullmatch(r"vip(\d)\1@example\.org",preview),preview
+                if os.getenv("MCP_TEST_SCREEN"):
+                    page.screenshot(path=str(Path(os.environ["MCP_TEST_SCREEN"])/f"prefix-{width}.png"))
+                confirm=page.get_by_role('button',name='确认创建')
+                confirm.click()
+                confirm.wait_for(state="hidden")
+                assert posts[-1]==dict(prefix=preview.split("@")[0],domain="example.org",group="手动创建")
+                page.get_by_role('button',name='创建邮箱',exact=True).first.click()
+                page.get_by_text("手动输入",exact=True).click()
+                page.locator("#inbox-prefix").fill("a")
+                assert confirm.is_disabled()
+                page.locator("#inbox-prefix").fill("ROOT")
+                assert confirm.is_disabled()
+                page.locator("#inbox-prefix").fill("xy")
+                confirm.click()
+                confirm.wait_for(state="hidden")
+                assert posts[-1]["prefix"]=="xy"
+            if tab=="settings":
+                field("生成规则").select_option("repeatLetters")
+                field("前缀总长度").fill("2")
+                page.get_by_role('button',name='保存设置').click()
+                page.get_by_text("当前配置与服务端一致").wait_for()
+                assert posts[-1]["randomLength"]==2 and posts[-1]["pattern"]=="repeatLetters"
+                assert posts[-1]["allowDelete"] is False
+            if tab=="drafts":
+                assert "审批" not in page.locator("body").inner_text()
+                page.get_by_role("button",name="发送草稿",exact=True).click()
+                page.get_by_role("button",name="立即发送",exact=True).click()
+                page.get_by_role("button",name="立即发送",exact=True).wait_for(state="hidden")
+                assert posts[-1]==dict(id="demo",action="send")
             if os.environ.get("MCP_TEST_SCREEN") and tab=="dashboard":
                 page.screenshot(path=str(Path(os.environ['MCP_TEST_SCREEN'])/('console-'+str(width)+'.png')))
         assert not errors, errors

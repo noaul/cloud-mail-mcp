@@ -1,5 +1,6 @@
 import { z } from 'zod/v3'
 import type { MailContext } from './mail'
+import { modes, problem } from './prefix'
 export const origin = 'https://mails.uov.me'
 export const endpoint = origin + '/mcp'
 export interface Env {
@@ -16,13 +17,17 @@ export const policySchema = z.object({
 })
 export const settingsSchema = z.object({
   enabled:z.boolean(), allowDelete:z.boolean(), defaultDomain:z.string().max(253),
-  randomLength:z.number().int().min(4).max(64),
+  randomLength:z.number().int().min(2).max(64),
+  pattern:z.enum(modes).default('mixed'), startsWith:z.string().trim().toLowerCase().max(63).default(''),
   createLimit:z.number().int().min(0).max(10000), sendLimit:z.number().int().min(0).max(10000)
-}).strict()
+}).strict().superRefine((data,ctx)=>{
+  const message=problem(data)
+  if(message)ctx.addIssue({code:'custom',message})
+})
 export type Policy = z.infer<typeof policySchema>
 export type Client = Policy & {id:string,name:string,kind:string,created:number}
 export type Settings = z.infer<typeof settingsSchema>
-export const defaults: Settings = {enabled:true,allowDelete:false,defaultDomain:'',randomLength:10,createLimit:20,sendLimit:30}
+export const defaults: Settings = {enabled:true,allowDelete:false,defaultDomain:'',randomLength:10,pattern:'mixed',startsWith:'',createLimit:20,sendLimit:30}
 export const admin: Client = {id:'admin',name:'管理台',kind:'admin',mode:'all',accounts:[],permissions:[...permissions],created:0}
 export const day = 86400000
 export const today = () => Math.floor(Date.now()/day)*day
@@ -32,7 +37,13 @@ export async function digest(s:string) {
 }
 export class Problem extends Error { constructor(message:string,public status=400){super(message)} }
 export function ensure(ok:unknown,msg='参数错误',status=400):asserts ok { if(!ok) throw new Problem(msg,status) }
-type Box={id:number,managed:number,label:string}
+type Box={id:number,managed:number,label:string,source:string|null,display:string|null,default_manual?:number}
+function describeBox(box:Box|undefined, primary:boolean) {
+  const source=box?.source??(primary?'primary':box?.managed?'unknown':'manual')
+  const sourceName=source==='admin'?'管理台手动创建':box?.display??(primary?'主账号':box?.managed?'来源未知':'原邮箱手动创建')
+  const group=box?.default_manual&&!box.label?'手动创建':box?.label??(source==='manual'?'手动创建':'')
+  return {source,sourceName,group,managed:!!box?.managed}
+}
 type Draft={id:string,accountId:number,client:string,created:number,status:string,payload:string}
 type Letter=Parameters<MailContext['draft']>[0]
 function unpack(row:Draft) {
@@ -51,8 +62,17 @@ export class Store {
     return args.length?st.bind(...args):st
   }
   async settings() {
-    const s=await this.stmt('SELECT value FROM settings WHERE id=1').first<string>('value')
-    return s?settingsSchema.parse(JSON.parse(s)):defaults
+    const row=await this.stmt('SELECT s.value,p.pattern,p.fixed,p.size FROM settings s LEFT JOIN prefix_options p ON p.id=s.id WHERE s.id=1').first<{value:string,pattern:string|null,fixed:string|null,size:number|null}>()
+    if(!row)return defaults
+    const base=JSON.parse(row.value)
+    return settingsSchema.parse({...base,pattern:row.pattern??'mixed',startsWith:row.fixed??'',randomLength:row.size??base.randomLength})
+  }
+  async saveSettings({pattern,startsWith,...base}:Settings) {
+    // Older Worker versions validate the original settings JSON strictly.
+    await this.env.DB.batch([
+      this.stmt('INSERT OR REPLACE INTO settings VALUES(1,?)',JSON.stringify({...base,randomLength:Math.max(4,base.randomLength)})),
+      this.stmt('INSERT OR REPLACE INTO prefix_options VALUES(1,?,?,?)',pattern,startsWith,base.randomLength)
+    ])
   }
   async getClient(id:string){
     const row=await this.stmt('SELECT id,name,kind,policy,created FROM clients WHERE id=?',id).first()
@@ -74,7 +94,7 @@ export class Store {
     ensure(used,'今日操作额度已用完',429)
   }
   async boxes(){
-    return new Map((await this.stmt('SELECT id,managed,label FROM boxes').all<Box>()).results.map(b=>[b.id,b]))
+    return new Map((await this.stmt('SELECT b.id,b.managed,b.label,o.source,o.display,o.default_manual FROM boxes b LEFT JOIN box_origins o ON o.id=b.id').all<Box>()).results.map(b=>[b.id,b]))
   }
   async context(c:Client,settings:Settings):Promise<MailContext>{
     const boxes=await this.boxes()
@@ -84,38 +104,59 @@ export class Store {
       call:async(action,args)=>{
         const result=await this.env.MAIL.call(action,args)
         if(action==='delete'){
-          await this.stmt('DELETE FROM boxes WHERE id=?',args.accountId).run()
+          await this.env.DB.batch([this.stmt('DELETE FROM boxes WHERE id=?',args.accountId),
+            this.stmt('DELETE FROM box_origins WHERE id=?',args.accountId),this.stmt('DELETE FROM box_usage WHERE accountId=?',args.accountId)])
           boxes.delete(Number(args.accountId))
         }
         return result
       },
       created:async({id},label)=>{
-        await this.stmt('INSERT INTO boxes VALUES(?,1,?,?)',id,label,Date.now()).run()
-        boxes.set(id,{id,managed:1,label})
+        await this.env.DB.batch([
+          this.stmt('INSERT INTO boxes VALUES(?,1,?,?)',id,label,Date.now()),
+          this.stmt('INSERT OR REPLACE INTO box_origins (id,source,display) VALUES(?,?,?)',id,c.id,c.name)
+        ])
+        boxes.set(id,{id,managed:1,label,source:c.id,display:c.name})
         if(c.mode==='selected'){
           // Only the new address is added to the current policy.
           await this.stmt("UPDATE clients SET policy=json_insert(policy,'$.accounts[#]',?) WHERE id=? AND json_extract(policy,'$.mode')='selected'",id,c.id).run()
           c.accounts.push(id)
         }
       },
-      group:async(id,label)=>{
-        if(label===undefined)return boxes.get(id)?.label??''
-        await this.stmt('INSERT INTO boxes (id,label) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label',id,label).run()
+      source:(id,primary)=>{
+        const source=describeBox(boxes.get(id),primary).source
+        return source.startsWith('legacy:')?'legacy':source
+      },
+      group:async(id,label,primary=false)=>{
+        if(label===undefined)return describeBox(boxes.get(id),primary).group
+        await this.env.DB.batch([
+          this.stmt('INSERT INTO boxes (id,label) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label',id,label),
+          this.stmt('UPDATE box_origins SET default_manual=0 WHERE id=?',id)
+        ])
         return label
       },
       quota:k=>this.quota(settings,k),
-      audit:(tool,ok,id)=>this.log(c.name,tool,ok,id),
+      audit:async(tool,ok,id)=>{
+        if(!ok||!id||c.id==='admin')return this.log(c.name,tool,ok,id)
+        const now=Date.now()
+        await this.env.DB.batch([
+          this.stmt('INSERT INTO logs VALUES(?,?,?,?,?)',tool,c.name,1,id,now),
+          this.stmt('INSERT INTO box_usage (accountId,source,display,lastUsed) VALUES(?,?,?,?) ON CONFLICT(accountId,source) DO UPDATE SET lastUsed=max(lastUsed,excluded.lastUsed)',id,c.id,c.name,now)
+        ])
+      },
       draft:async(letter,submit)=>{
         const payload=JSON.stringify(letter)
         ensure(new TextEncoder().encode(payload).length<=1800000,'正文和附件总量超出草稿容量')
-        const id=crypto.randomUUID(), now=Date.now(), status=submit?'pending':'draft'
-        // Atomically coalesce identical pending submissions from a retrying client.
+        const id=crypto.randomUUID(), now=Date.now(), status=submit?'sending':'draft'
+        // Atomically coalesce identical submissions from a retrying client.
         const key=c.id+':'+status+':'+await digest(payload)
         const [,inserted]=await this.env.DB.batch([
           this.stmt('INSERT INTO retries VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET id=excluded.id,expires=excluded.expires WHERE expires<=?',key,id,now+300000,now),
-          this.stmt("INSERT INTO drafts SELECT ?,?,?,?,?,?,? WHERE (SELECT id FROM retries WHERE key=?)=? AND (SELECT COUNT(*) FROM drafts WHERE client=? AND status IN ('pending','draft'))<100",id,c.id,letter.accountId,status,payload,now,now,key,id,c.id)
+          this.stmt("INSERT INTO drafts SELECT ?,?,?,?,?,?,? WHERE (SELECT id FROM retries WHERE key=?)=? AND (?='sending' OR (SELECT COUNT(*) FROM drafts WHERE client=? AND status IN ('pending','draft'))<100)",id,c.id,letter.accountId,status,payload,now,now,key,id,status,c.id)
         ])
-        if(inserted.meta.changes)return {id,status}
+        if(inserted.meta.changes){
+          if(!submit)return {id,status}
+          return this.deliver({id,accountId:letter.accountId,client:c.id,status,created:now,payload})
+        }
         const prior=await this.stmt('SELECT drafts.id,status FROM retries JOIN drafts ON retries.id=drafts.id WHERE retries.key=? AND drafts.client=?',key,c.id).first()
         ensure(prior,'待处理草稿过多')
         return prior
@@ -125,10 +166,13 @@ export class Store {
         const row=await this.stmt('SELECT * FROM drafts WHERE client=? AND id=?',c.id,id).first<Draft>()
         ensure(row && await allowed(row.accountId),'草稿不可访问')
         if(action==='status')return unpack(row)
-        const status=action==='submit'?'pending':'rejected'
-        ensure(row.status==='draft'||(action==='cancel'&&row.status==='pending'),'草稿已处理')
-        await this.transition(row,status)
-        return {id,status}
+        ensure(row.status==='draft'||row.status==='pending','草稿已处理')
+        if(action==='cancel'){
+          await this.transition(row,'rejected')
+          return {id,status:'rejected'}
+        }
+        await this.transition(row,'sending')
+        return this.deliver({...row,status:'sending'})
       }
     }
   }
@@ -136,34 +180,34 @@ export class Store {
     const r=await this.stmt('UPDATE drafts SET status=?,updated=? WHERE id=? AND status=?',status,Date.now(),row.id,row.status).run()
     ensure(r.meta.changes===1,'已处理，请刷新',409)
   }
-  async decide(id:string,action:'submit'|'approve'|'reject',s:Settings) {
+  async deliver(row:Draft){
+    // Only the caller that acquired the sending state may contact the provider.
+    try {
+      const sent=await this.env.MAIL.call('send',JSON.parse(row.payload))
+      ensure(sent?.id,'未收到发信结果')
+      await this.transition(row,'sent')
+      return {id:row.id,status:'sent'}
+    } catch {
+      await this.transition(row,'unknown')
+      return {id:row.id,status:'unknown'}
+    }
+  }
+  async handleDraft(id:string,action:'send'|'cancel',s:Settings) {
     const row=await this.stmt('SELECT * FROM drafts WHERE id=?',id).first<Draft>()
     ensure(row && ['pending','draft'].includes(row.status),'邮件已处理',409)
-    if(action==='reject')return this.transition(row,'rejected')
+    if(action==='cancel')return this.transition(row,'rejected')
     ensure(s.enabled,'服务已关闭')
     const c=await this.getClient(row.client).catch(()=>{throw new Problem('授权已撤销，无法发件',403)})
     const ctx=await this.context(c,s)
     const data:Letter=JSON.parse(row.payload)
     ensure(c.permissions.includes('send') && await ctx.allowed(row.accountId) && row.accountId===data.accountId && (!data.attachments?.length||c.permissions.includes('attachment')),'客户端授权已变更',403)
-    if(action==='submit'){
-      ensure(row.status==='draft','已经提交')
-      await ctx.quota('send')
-      return this.transition(row,'pending')
-    }
-    ensure(row.status==='pending','请先提交审批')
+    await this.quota(s,'send')
     await this.transition(row,'sending')
-    const sending={...row,status:'sending'}
-    try {
-      const sent=await this.env.MAIL.call('send',data)
-      ensure(sent?.id,'未收到发信结果')
-      await this.transition(sending,'sent')
-    } catch {
-      await this.transition(sending,'unknown')
-      throw new Problem('发信结果未确认，请查看原邮箱已发送记录，勿重复发送',502)
-    }
+    const result=await this.deliver({...row,status:'sending'})
+    ensure(result.status==='sent','发信结果未确认，请查看原邮箱已发送记录，勿重复发送',502)
   }
   async state(s:Settings) {
-    const [domains,addresses,boxes,clients,drafts,logs,stats]=await Promise.all([
+    const [domains,addresses,boxes,clients,drafts,logs,stats,usage]=await Promise.all([
       this.env.MAIL.call('domains',{}),this.env.MAIL.call('accounts',{}),this.boxes(),
       this.stmt('SELECT id,name,kind,policy,created FROM clients ORDER BY created DESC').all(),
       this.stmt(`SELECT id,accountId,client,created,status,json_set(payload,'$.attachments',
@@ -172,15 +216,23 @@ export class Store {
       this.stmt('SELECT tool,client,ok,created FROM logs ORDER BY created DESC LIMIT 200').all(),
       this.stmt(`SELECT (SELECT count(*) FROM logs WHERE created>=? AND client<>'管理台') calls,
         (SELECT count(*) FROM boxes WHERE created>=?) created,
-        (SELECT count(*) FROM drafts WHERE updated>=? AND status='sent') sent`,today(),today(),today()).first()
+        (SELECT count(*) FROM drafts WHERE updated>=? AND status='sent') sent`,today(),today(),today()).first(),
+      this.stmt('SELECT accountId,source,display FROM box_usage WHERE lastUsed>=?',Date.now()-30*day).all<{accountId:number,source:string,display:string}>()
     ])
-    return {settings:s,endpoint,domains,accounts:addresses.map((a:any)=>({...a,managed:!!boxes.get(a.id)?.managed,group:boxes.get(a.id)?.label??''})),
+    const callers=new Map<number,{id:string,name:string}[]>()
+    for(const row of usage.results){
+      const entries=callers.get(row.accountId)??[]
+      entries.push({id:row.source,name:row.display})
+      callers.set(row.accountId,entries)
+    }
+    return {settings:s,endpoint,domains,accounts:addresses.map((a:any)=>({...a,...describeBox(boxes.get(a.id),a.primary),callers:callers.get(a.id)??[]})),
       clients:clients.results.map(client),drafts:drafts.results.map(unpack),logs:logs.results.map(l=>({...l,ok:!!l.ok})),stats}
   }
   async clean(){
     const cutoff=Date.now()-30*day
     await this.env.DB.batch([
       this.stmt('DELETE FROM logs WHERE created<?',cutoff),
+      this.stmt('DELETE FROM box_usage WHERE lastUsed<?',cutoff),
       this.stmt('DELETE FROM sessions WHERE expires<?',Date.now()),
       this.stmt('DELETE FROM retries WHERE expires<?',Date.now()),
       this.stmt('DELETE FROM quotas WHERE day<?',cutoff),

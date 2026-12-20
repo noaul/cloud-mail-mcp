@@ -44,7 +44,7 @@ const NAV_ITEMS: NavItemDef[] = [
   {
     id: 'dashboard',
     label: '仪表盘',
-    desc: '服务状态、配额概览与实时待办',
+    desc: '服务状态、配额概览与草稿',
     icon: LayoutDashboard
   },
   {
@@ -61,8 +61,8 @@ const NAV_ITEMS: NavItemDef[] = [
   },
   {
     id: 'drafts',
-    label: '发件审批 / 草稿',
-    desc: '逐项核验完整正文与收件人，人工确认发送',
+    label: '发件记录 / 草稿',
+    desc: '查看发送状态，管理未发送的草稿',
     icon: FileCheck2
   },
   {
@@ -112,7 +112,9 @@ function normalizeState(raw: AppState): AppState {
       enabled: Boolean(raw.settings?.enabled),
       allowDelete: Boolean(raw.settings?.allowDelete),
       defaultDomain: raw.settings?.defaultDomain ?? '',
-      randomLength: Number(raw.settings?.randomLength ?? 8),
+      randomLength: Number(raw.settings?.randomLength ?? 10),
+      pattern: raw.settings?.pattern ?? 'mixed',
+      startsWith: raw.settings?.startsWith ?? '',
       createLimit: Number(raw.settings?.createLimit ?? 0),
       sendLimit: Number(raw.settings?.sendLimit ?? 0)
     },
@@ -210,9 +212,9 @@ const currentNav = computed(
   () => NAV_ITEMS.find((item) => item.id === activeTab.value) || NAV_ITEMS[0]
 )
 
-const pendingDraftCount = computed(() =>
+const draftCount = computed(() =>
   state.value
-    ? state.value.drafts.filter((d) => d.status === 'pending').length
+    ? state.value.drafts.filter((d) => d.status === 'draft' || d.status === 'pending').length
     : 0
 )
 </script>
@@ -308,10 +310,10 @@ const pendingDraftCount = computed(() =>
           <component :is="item.icon" :size="16" />
           <span class="nav-item-label truncate">{{ item.label }}</span>
           <span
-            v-if="item.id === 'drafts' && pendingDraftCount > 0"
+            v-if="item.id === 'drafts' && draftCount > 0"
             class="nav-badge"
           >
-            {{ pendingDraftCount }}
+            {{ draftCount }}
           </span>
         </button>
       </nav>

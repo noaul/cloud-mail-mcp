@@ -86,7 +86,7 @@ export async function api(req:Request,db:Store){
       case 'settings':{
         const data=settingsSchema.parse(body)
         if(data.defaultDomain)ensure((await db.env.MAIL.call('domains',{})).includes(data.defaultDomain),'默认域名不可用')
-        await db.stmt('INSERT INTO settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value',JSON.stringify(data)).run()
+        await db.saveSettings(data)
         result=good();break
       }
       case 'clients':{
@@ -102,12 +102,13 @@ export async function api(req:Request,db:Store){
         await db.stmt('DELETE FROM clients WHERE id=?',id()).run()
         result=good();break
       }
-      case 'decision':{
-        const action=z.enum(['submit','approve','reject']).parse(body.action)
-        await db.decide(id(),action,s)
+      case 'drafts':{
+        const action=z.enum(['send','cancel']).parse(body.action)
+        await db.handleDraft(id(),action,s)
         result=good();break
       }
       case 'inboxes': case 'manage': {
+        if(path==='inboxes' && body.group===undefined)body.group='手动创建'
         const ctx=await db.context(admin,s)
         try{ result=good(await runMail(ctx,path==='inboxes'?'inbox_create':'inbox_manage',body) as object) }
         catch(e){throw new Problem(e instanceof Error?e.message:'邮箱操作失败')}
@@ -123,7 +124,7 @@ export async function api(req:Request,db:Store){
     ok=true
     return result
   }finally{
-    if(['clients','clients/update','revoke','settings','decision','test'].includes(path))
-      await db.log(admin.name,path==='decision'?'decision.'+String(body.action).slice(0,12):path,ok)
+    if(['clients','clients/update','revoke','settings','drafts','test'].includes(path))
+      await db.log(admin.name,path==='drafts'?'drafts.'+String(body.action).slice(0,12):path,ok)
   }
 }

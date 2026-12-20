@@ -107,7 +107,7 @@ test("delete requires permission, global switch, non-primary and exact confirmat
   assert.deepEqual(events.filter(e => e[0] === "delete"), [["delete", {accountId: 1, email: del.confirmEmail}]]);
 });
 
-test("compose only submits for review, drafts save and forward quoted text safely", async () => {
+test("compose requests immediate delivery, drafts save and forward quoted text safely", async () => {
   const {ctx, run, events} = fixture();
   await run("email_draft", letter);
   await run("email_compose", {...letter, replyToId: 42});
@@ -172,7 +172,7 @@ test("malformed attachments and overlong aliases fail before writes", async () =
   assert(events.every(e => e[0] === "audit"));
 });
 
-test("quota failure blocks approval and draft receipts omit private fields", async () => {
+test("quota failure blocks sending and draft receipts omit private fields", async () => {
   const {ctx, run, events} = fixture();
   const receipt = await run("email_draft", {id: "d1", action: "cancel"});
   assert.doesNotMatch(JSON.stringify(receipt), /private|123456/);
@@ -190,4 +190,24 @@ test("submitting a stored attachment rechecks permission", async () => {
     return {id: "d1", accountId: 1, status: "draft", attachments: [{name: "file"}]};
   };
   await assert.rejects(run("email_draft", {action: "submit", id: "d1"}), /attachment/);
+});
+
+test("manual two-character names, saved prefix rules and single-use overrides", async()=>{
+  const {ctx,run,events}=fixture();
+  Object.assign(ctx.settings,{randomLength:5,pattern:"repeatDigits",startsWith:"vip"});
+  assert.match(JSON.stringify(await run("inbox_create")),/vip(\d)\1@example\.org/);
+  assert.match(JSON.stringify(await run("inbox_create",{prefix:"AB"})),/ab@example\.org/);
+  assert.match(JSON.stringify(await run("inbox_create",{startsWith:"",length:2,pattern:"repeatLetters"})),/([a-z])\1@example\.org/);
+  for(const args of [{prefix:"1"},{length:1},{prefix:"aa",pattern:"digits"},{prefix:"aa",startsWith:""},{startsWith:"abcde"},{pattern:"sequenceDigits",length:20}])
+    await assert.rejects(run("inbox_create",args));
+  assert.equal(events.filter(e=>e[0]==="quota").length,3);
+});
+test("inbox filters never include unauthorized accounts or partial suffixes",async()=>{
+  const {ctx,run}=fixture();
+  ctx.source=id=>id===1?"a":"b";
+  assert.deepEqual(await run("inbox_list",{source:"b"}),[]);
+  assert.deepEqual(await run("inbox_list",{domain:"org"}),[]);
+  assert.deepEqual(await run("inbox_list",{domain:"@EXAMPLE.ORG",source:"a",group:"work"}),[
+    {id:1,email:del.confirmEmail,name:"One",primary:false,unread:1,group:"work",source:"a"}
+  ]);
 });

@@ -7,6 +7,8 @@ import {
   Save,
   ShieldCheck
 } from 'lucide-vue-next'
+import PrefixRules from '../components/PrefixRules.vue'
+import { problem } from '../../../src/prefix'
 import type { AppState, Settings } from '../types'
 import { ApiError, postSettings } from '../api'
 import { useToast } from '../composables/useToast'
@@ -26,6 +28,8 @@ const form = reactive<Settings>({
   enabled: props.state.settings.enabled,
   allowDelete: props.state.settings.allowDelete,
   defaultDomain: props.state.settings.defaultDomain,
+  pattern: props.state.settings.pattern,
+  startsWith: props.state.settings.startsWith,
   randomLength: props.state.settings.randomLength,
   createLimit: props.state.settings.createLimit,
   sendLimit: props.state.settings.sendLimit
@@ -37,7 +41,9 @@ function syncFromProps(s: Settings) {
   form.enabled = Boolean(s.enabled)
   form.allowDelete = Boolean(s.allowDelete)
   form.defaultDomain = s.defaultDomain || ''
-  form.randomLength = Number(s.randomLength ?? 8)
+  form.pattern = s.pattern
+  form.startsWith = s.startsWith
+  form.randomLength = Number(s.randomLength ?? 10)
   form.createLimit = Number(s.createLimit ?? 0)
   form.sendLimit = Number(s.sendLimit ?? 0)
 }
@@ -64,6 +70,7 @@ const isDirty = computed(() => {
     form.enabled !== Boolean(s.enabled) ||
     form.allowDelete !== Boolean(s.allowDelete) ||
     form.defaultDomain !== (s.defaultDomain || '') ||
+    form.pattern !== s.pattern || form.startsWith !== s.startsWith ||
     Number(form.randomLength) !== Number(s.randomLength) ||
     Number(form.createLimit) !== Number(s.createLimit) ||
     Number(form.sendLimit) !== Number(s.sendLimit)
@@ -79,8 +86,9 @@ async function handleSave() {
   const createLimit = Math.floor(Number(form.createLimit))
   const sendLimit = Math.floor(Number(form.sendLimit))
 
-  if (!Number.isFinite(randomLength) || randomLength < 4 || randomLength > 64) {
-    toast.warning('随机前缀长度需为 4 至 64 之间的整数')
+  const error = problem(form)
+  if (error) {
+    toast.warning(error)
     return
   }
   if (!Number.isFinite(createLimit) || createLimit < 0) {
@@ -99,6 +107,8 @@ async function handleSave() {
       allowDelete: Boolean(form.allowDelete),
       defaultDomain: form.defaultDomain.trim(),
       randomLength,
+      pattern: form.pattern,
+      startsWith: form.startsWith,
       createLimit,
       sendLimit
     }
@@ -137,7 +147,7 @@ async function handleSave() {
           <div class="switch-info">
             <div class="switch-title">启用 MCP 服务</div>
             <div class="switch-desc">
-              关闭后所有外部 MCP 客户端请求将被暂停拒绝，管理员仍可登录管理台，发信审批暂停执行。
+              关闭后所有外部 MCP 客户端请求将被暂停拒绝，管理员仍可登录管理台。
             </div>
           </div>
           <button
@@ -186,7 +196,7 @@ async function handleSave() {
       <div class="card-header">
         <div>
           <h2 class="card-title">创建策略与频率配额</h2>
-          <p class="card-subtitle">配置默认建箱域名、随机地址长度及操作配额上限</p>
+          <p class="card-subtitle">配置默认域名和每日操作额度</p>
         </div>
       </div>
 
@@ -200,6 +210,7 @@ async function handleSave() {
               v-model="form.defaultDomain"
               class="select mono"
             >
+              <option value="">自动选择第一个域名</option>
               <option v-for="d in domainOptions" :key="d" :value="d">
                 {{ d }}
               </option>
@@ -214,22 +225,6 @@ async function handleSave() {
             />
             <span class="field-hint">
               客户端未指定域名时默认使用的收件域名。
-            </span>
-          </div>
-
-          <div class="field">
-            <label class="field-label" for="setting-random-len">随机前缀长度</label>
-            <input
-              id="setting-random-len"
-              v-model.number="form.randomLength"
-              type="number"
-              min="4"
-              max="64"
-              step="1"
-              class="input num"
-            />
-            <span class="field-hint">
-              创建邮箱未指定前缀时生成的随机字符长度。
             </span>
           </div>
 
@@ -259,10 +254,22 @@ async function handleSave() {
               class="input num"
             />
             <span class="field-hint">
-              每日按 UTC 重置，按提交审批次数计算，0 表示停止提交。
+              每日按 UTC 重置，按发送请求次数计算，0 表示停止提交。
             </span>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">默认前缀偏好</h2>
+          <p class="card-subtitle">管理台和 MCP 创建地址时共用。单次创建可临时更改。</p>
+        </div>
+      </div>
+      <div class="card-body">
+        <PrefixRules v-model:pattern="form.pattern" v-model:length="form.randomLength" v-model:starts-with="form.startsWith" />
       </div>
     </section>
 

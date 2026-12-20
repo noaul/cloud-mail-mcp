@@ -7,16 +7,23 @@ const mf=new Miniflare(convertV4MiniflareOptions({workers:[
   {name:'gateway',modules:true,scriptPath:'dist/worker.mjs',compatibilityDate:'2026-12-01',compatibilityFlags:['nodejs_compat','global_fetch_strictly_public'],d1Databases:['DB'],kvNamespaces:['OAUTH_KV'],serviceBindings:{MAIL:{name:'mail',entrypoint:'Bridge'}}},
   {name:'mail',modules:true,compatibilityDate:'2026-12-01',script:`
   import {WorkerEntrypoint} from 'cloudflare:workers';
+  const deliveries=new Set()
   export class Bridge extends WorkerEntrypoint {
     async call(action,args){
       if(action==="verify")return {ok:args.token==="this-is-a-test-token"}
       if(action==="ticket")return {ok:args.ticket===args.state}
       if(action==="domains")return ["example.org"]
       const a={id:2,email:"new@example.org",name:"new",primary:false}
-      if(action==="accounts")return [{id:1,email:"root@example.org",primary:true},a]
-      if(action==="create")return a
+      const b={id:3,email:"xy@example.org",name:"xy",primary:false}
+      if(action==="accounts")return [{id:1,email:"root@example.org",primary:true},a,b,{id:4,email:"other@example.net",primary:false},{id:5,email:"old@example.net",primary:false}]
+      if(action==="create")return args.email===b.email?b:a
       if(action==="list")return []
-      if(action==="send")return {id:88}
+      if(action==="send"){
+        if(deliveries.has(args.subject))throw Error("duplicate send")
+        deliveries.add(args.subject)
+        if(args.subject==="timeout")throw Error("timeout")
+        return {id:88}
+      }
       if(action==="delete")return {ok:true}
       throw Error("unexpected action")
     }
@@ -35,6 +42,11 @@ const mcp=async(token,method,params={})=>json('/mcp',{jsonrpc:'2.0',id:1,method,
 try{
   const db=await mf.getD1Database('DB','gateway')
   await db.exec(readFileSync('migrations/001.sql','utf8'))
+  const migrate=()=>db.exec(readFileSync('migrations/002.sql','utf8'))
+  await db.exec("INSERT INTO boxes VALUES(5,1,'',42);")
+  await db.exec("INSERT INTO logs VALUES('inbox_create','管理台',1,5,43);")
+  await migrate()
+  await migrate()
   assert.equal((await call('/api/state')).status,401)
   assert.equal((await call('/mcp',{})).status,401)
   await json('/health')
@@ -48,32 +60,83 @@ try{
   cookie=auth.headers.get('set-cookie').split(';')[0]
   const initial=await json('/api/state')
   assert.equal(initial.settings.allowDelete,false)
+  const account=(state,id)=>state.accounts.find(a=>a.id===id)
+  assert.equal(account(initial,1).group,'')
+  assert.equal(account(initial,4).group,'手动创建')
+  assert.equal(account(initial,4).managed,false)
+  assert.equal(account(initial,5).group,'手动创建')
+  await json('/api/manage',{accountId:5,action:'group',group:''})
+  await migrate()
+  assert.equal(account(await json('/api/state'),5).group,'')
+  const prefs={...initial.settings,pattern:'repeatDigits',randomLength:2,startsWith:''}
+  await json('/api/settings',prefs)
+  assert.deepEqual((await json('/api/state')).settings,prefs)
+  const legacy=JSON.parse((await db.prepare('SELECT value FROM settings').first()).value)
+  assert.equal(legacy.randomLength,4)
+  assert(!('pattern' in legacy||'startsWith' in legacy))
+  assert.equal((await call('/api/settings',{...prefs,startsWith:'ab'})).status,400)
+  assert.equal((await call('/api/inboxes',{prefix:'x'})).status,400)
   assert.equal((await call('/api/settings',initial.settings,{Origin:'https://bad.example'})).status,403)
   const {id,token}=await json('/api/clients',{name:'test',mode:'managed',accounts:[],permissions:['create','send','read','delete','manage','attachment']})
   const tools=await mcp(token,'tools/list')
   assert.equal(tools.result.tools.length,11)
+  const createProps=tools.result.tools.find(t=>t.name==='inbox_create').inputSchema.properties
+  assert.equal(createProps.length.minimum,2)
+  assert(createProps.pattern && createProps.startsWith)
   const tool=async(name,args)=> (await mcp(token,'tools/call',{name,arguments:args})).result
   const ok=async(name,args)=>{const r=await tool(name,args);assert.ok(!r.isError,r.content[0].text);return JSON.parse(r.content[0].text)}
-  assert.deepEqual(await ok('inbox_list',{}),[])
+  assert.deepEqual((await ok('inbox_list',{})).map(a=>a.id),[5])
   assert.equal((await ok('inbox_create',{prefix:'new'})).id,2)
-  assert.equal((await ok('inbox_list',{})).length,1)
+  assert.equal((await ok('inbox_list',{})).length,2)
+  assert.equal((await ok('inbox_list',{domain:'@EXAMPLE.org',source:id}))[0].id,2)
+  assert.deepEqual(await ok('inbox_list',{domain:'net'}),[])
+  assert.equal((await json('/api/inboxes',{prefix:'XY'})).group,'手动创建')
+  await json('/api/manage',{accountId:3,action:'group',group:'work'})
+  await migrate()
+  const second=await json('/api/clients',{name:'test',mode:'managed',accounts:[],permissions:['read']})
+  await mcp(second.token,'tools/call',{name:'email_search',arguments:{accountId:2}})
+  const state2=await json('/api/state')
+  assert.equal(account(state2,2).source,id)
+  assert.deepEqual(account(state2,2).callers.map(c=>c.id).sort(),[id,second.id].sort())
+  assert.equal(account(state2,3).source,'admin')
+  assert.equal(account(state2,3).group,'work')
+  assert.equal(account(state2,3).callers.length,0)
+  assert.deepEqual((await ok('inbox_list',{source:'admin',group:'work'})).map(a=>a.id),[3])
+  assert.deepEqual(await ok('inbox_list',{domain:'example.net',source:'manual'}),[])
+  console.log('PASS origin migration, default group, usage IDs, domain filters, two-character settings and rollback compatibility')
   const remove={accountId:2,action:'delete',confirmEmail:'new@example.org'}
   assert.ok((await tool('inbox_manage',remove)).isError)
   const msg={accountId:2,to:['recipient@example.org'],text:'demo',subject:'demo',attachments:[{name:'hello.txt',base64:'YWJj'}]}
-  const draft=await ok('email_compose',msg)
+  const [draft,retry]=await Promise.all([ok('email_compose',msg),ok('email_compose',msg)])
+  assert.equal(draft.id,retry.id)
+  assert([draft.status,retry.status].includes('sent'))
   assert.equal((await ok('email_compose',msg)).id,draft.id)
   const snapshot=await json('/api/state')
   assert.equal(snapshot.drafts.length,1)
   assert.deepEqual(snapshot.drafts[0].attachments,[{name:'hello.txt'}])
-  const approve=()=>call('/api/decision',{action:'approve',id:draft.id})
-  const results=await Promise.all([approve(),approve()])
-  assert.deepEqual(results.map(x=>x.status).sort(),[200,409])
+  assert.equal((await call('/api/decision',{action:'approve',id:draft.id})).status,404)
   assert.equal((await ok('email_status',{id:draft.id})).status,'sent')
+  const saved=await ok('email_draft',{...msg,subject:'saved'})
+  assert.equal(saved.status,'draft')
+  const send=()=>call('/api/drafts',{action:'send',id:saved.id})
+  const results=await Promise.all([send(),send()])
+  assert.deepEqual(results.map(x=>x.status).sort(),[200,409])
+  const old=await ok('email_draft',{...msg,subject:'legacy'})
+  await db.prepare("UPDATE drafts SET status='pending' WHERE id=?").bind(old.id).run()
+  await migrate()
+  assert.equal((await ok('email_status',{id:old.id})).status,'pending')
+  assert.equal((await ok('email_draft',{id:old.id,action:'submit'})).status,'sent')
+  const unknown=await ok('email_compose',{...msg,subject:'timeout'})
+  assert.equal(unknown.status,'unknown')
+  assert.deepEqual(await ok('email_compose',{...msg,subject:'timeout'}),unknown)
+  const cancelled=await ok('email_draft',{...msg,subject:'cancel'})
+  assert.equal((await ok('email_draft',{id:cancelled.id,action:'cancel'})).status,'rejected')
+  assert((await tool('email_draft',{id:cancelled.id,action:'submit'})).isError)
   await json('/api/settings',{...initial.settings,allowDelete:true})
   await ok('inbox_manage',remove)
   await json('/api/revoke',{id})
   assert.equal((await call('/mcp',{},{Authorization:'Bearer '+token})).status,401)
-  console.log('PASS login, replay, policy, D1, MCP, approval race, attachments, deletion and revocation')
+  console.log('PASS login, replay, policy, D1, MCP, immediate sending, concurrent retries, drafts, unknown status, attachments, deletion and revocation')
   const metadata=await json('/.well-known/oauth-authorization-server')
   const redirect_uri='https://client.example.org/callback'
   const reg=await call('/oauth/register',{client_name:'Local smoke',redirect_uris:[redirect_uri],token_endpoint_auth_method:'none'})

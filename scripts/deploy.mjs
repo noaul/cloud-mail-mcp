@@ -25,8 +25,10 @@ const db=(await api('d1/database?name='+dbName)).find(d=>d.name===dbName)??await
 const kv=(await api('storage/kv/namespaces?per_page=100')).find(d=>d.title===kvName)??await api('storage/kv/namespaces','POST',{title:kvName})
 assert(db.uuid&&kv.id,'Missing storage bindings')
 const query=async (sql,params=[])=>api('d1/database/'+db.uuid+'/query','POST',{sql,params})
-const migration=await query(readFileSync('migrations/001.sql','utf8'))
-assert(migration.every(r=>r.success),'Database migration failed')
+for(const migration of ['001','002']){
+  const result=await query(readFileSync('migrations/'+migration+'.sql','utf8'))
+  assert(result.every(r=>r.success),'Database migration failed')
+}
 console.log('Gateway D1 and OAuth storage ready')
 const metadata={main_module:'worker.mjs',compatibility_date:'2026-12-01',
   compatibility_flags:['nodejs_compat','global_fetch_strictly_public'],

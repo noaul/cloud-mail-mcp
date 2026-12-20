@@ -39,9 +39,9 @@ const endpointUrl = computed(
   () => props.state.endpoint || 'https://mails.uov.me/mcp'
 )
 
-const pendingDrafts = computed(() =>
+const unsentDrafts = computed(() =>
   [...props.state.drafts]
-    .filter((d) => d.status === 'pending')
+    .filter((d) => d.status === 'draft' || d.status === 'pending')
     .sort((a, b) => b.created - a.created)
 )
 
@@ -169,33 +169,33 @@ async function handleCopyEndpoint() {
 
       <div class="kpi-card">
         <div class="kpi-head">
-          <span>待审批 / 授权客户端</span>
+          <span>草稿 / 授权客户端</span>
           <KeyRound :size="16" />
         </div>
         <div class="kpi-value">
-          <span :class="{ 'text-warning': pendingDrafts.length > 0 }">
-            {{ formatNumber(pendingDrafts.length) }}
+          <span :class="{ 'text-warning': unsentDrafts.length > 0 }">
+            {{ formatNumber(unsentDrafts.length) }}
           </span>
           <span class="kpi-slash">/</span>
           <span>{{ formatNumber(state.clients.length) }}</span>
         </div>
         <div class="kpi-meta">
-          {{ pendingDrafts.length > 0 ? '有待人工确认的发件请求' : '当前无积压发件审批' }}
+          {{ unsentDrafts.length > 0 ? '有未发送的草稿' : '暂无未发送草稿' }}
         </div>
       </div>
     </section>
 
     <!-- Main two-column overview -->
     <section class="grid-2">
-      <!-- Pending approvals -->
+      <!-- Saved drafts -->
       <div class="card">
         <div class="card-header">
           <div>
             <h2 class="card-title">
               <FileCheck2 :size="16" />
-              <span>待处理发件审批</span>
+              <span>未发送草稿</span>
             </h2>
-            <p class="card-subtitle">发送前需人工核对收件人与完整正文</p>
+            <p class="card-subtitle">仅显示保存后尚未发出的邮件</p>
           </div>
           <button
             type="button"
@@ -207,19 +207,19 @@ async function handleCopyEndpoint() {
           </button>
         </div>
 
-        <div v-if="pendingDrafts.length === 0" class="empty-state">
+        <div v-if="unsentDrafts.length === 0" class="empty-state">
           <div class="empty-state-icon">
             <FileCheck2 :size="18" />
           </div>
-          <div class="empty-state-title">暂无待审批发件</div>
+          <div class="empty-state-title">暂无草稿</div>
           <div class="empty-state-desc">
-            客户端提交新的发件请求后，将在此集中提示审批。
+            可通过客户端保存草稿，稍后再发送。
           </div>
         </div>
 
         <div v-else class="list-rows">
           <button
-            v-for="draft in pendingDrafts.slice(0, 5)"
+            v-for="draft in unsentDrafts.slice(0, 5)"
             :key="draft.id"
             type="button"
             class="list-row"
@@ -236,7 +236,7 @@ async function handleCopyEndpoint() {
               </div>
             </div>
             <div class="list-row-right">
-              <span class="badge badge-warning">待审批</span>
+              <span class="badge badge-warning">草稿</span>
               <span class="row-time num" :title="formatDateTime(draft.created)">
                 {{ formatRelativeTime(draft.created) }}
               </span>
@@ -313,7 +313,7 @@ async function handleCopyEndpoint() {
           <span class="policy-val mono">{{ state.settings.defaultDomain || '未配置' }}</span>
         </div>
         <div class="policy-item">
-          <span class="policy-label">随机前缀长度</span>
+          <span class="policy-label">前缀总长度</span>
           <span class="policy-val num">{{ state.settings.randomLength }} 位</span>
         </div>
         <div class="policy-item">

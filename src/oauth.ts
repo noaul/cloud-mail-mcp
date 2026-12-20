@@ -2,7 +2,7 @@ import type { OAuthHelpers } from '@cloudflare/workers-oauth-provider'
 import { ensure, permissions, Store } from './store'
 import { logged,redirect,sameOrigin } from './admin'
 const escape=(s:string)=>s.replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
-const labels={read:'查询和阅读邮件',create:'创建新地址',manage:'分组、改名及标记',send:'申请发信（仍需逐封审批）',attachment:'读取和添加附件',delete:'删除地址'}
+const labels={read:'查询和阅读邮件',create:'创建新地址',manage:'分组、改名及标记',send:'直接发送邮件和管理草稿（立即发出）',attachment:'读取和添加附件',delete:'删除地址'}
 export async function consent(req:Request,db:Store,oauth:OAuthHelpers){
   const url=new URL(req.url)
   if(!await logged(req,db)){

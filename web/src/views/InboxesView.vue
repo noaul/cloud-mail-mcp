@@ -13,6 +13,8 @@ import {
   Trash2
 } from 'lucide-vue-next'
 import BaseModal from '../components/BaseModal.vue'
+import PrefixRules from '../components/PrefixRules.vue'
+import type { Preferences } from '../../../src/prefix'
 import type { Account, AppState } from '../types'
 import { ApiError, postCreateInbox, postManageInbox } from '../api'
 import { copyToClipboard } from '../utils/format'
@@ -32,6 +34,24 @@ const toast = useToast()
 const query = ref('')
 const scopeFilter = ref<'all' | 'managed' | 'primary'>('all')
 const groupFilter = ref('__all__')
+const sourceFilter = ref('')
+const callerFilter = ref('')
+const callers=computed(()=>options(new Map(props.state.accounts.flatMap(a=>(a.callers??[]).map(c=>[c.id,c.name] as const)))))
+const domainFilter = ref('')
+const suffix = (email:string) => email.split('@').pop()!.toLowerCase()
+const suffixes = computed(() => [...new Set(props.state.accounts.map(a => suffix(a.email)))].sort())
+const sources = computed(() => options(new Map(props.state.accounts.map(a=>[a.source,a.sourceName]))))
+function options(names:Map<string,string>){
+  const labels = [...names.values()]
+  return [...names].map(([value,name])=>({
+    value, label:value.startsWith('legacy:')?name+' · 历史':labels.indexOf(name)===labels.lastIndexOf(name)?name:name+' · '+value.slice(0,8)
+  })).sort((a,b)=>a.label.localeCompare(b.label,'zh-CN'))
+}
+function clearFilters(){
+  groupFilter.value='__all__'
+  domainFilter.value=callerFilter.value=sourceFilter.value=query.value=''
+  scopeFilter.value='all'
+}
 
 const existingGroups = computed(() => {
   const set = new Set<string>()
@@ -44,6 +64,9 @@ const existingGroups = computed(() => {
 const filteredAccounts = computed(() => {
   const q = query.value.trim().toLowerCase()
   return props.state.accounts.filter((acc) => {
+    if (callerFilter.value && !acc.callers?.some(c=>c.id===callerFilter.value))return false
+    if (sourceFilter.value && acc.source!==sourceFilter.value) return false
+    if (domainFilter.value && suffix(acc.email)!==domainFilter.value) return false
     if (scopeFilter.value === 'managed' && !acc.managed) return false
     if (scopeFilter.value === 'primary' && !acc.primary) return false
     if (groupFilter.value === '__none__' && acc.group) return false
@@ -57,6 +80,7 @@ const filteredAccounts = computed(() => {
     if (!q) return true
     return (
       acc.email.toLowerCase().includes(q) ||
+      (acc.sourceName||'').toLowerCase().includes(q) ||
       (acc.name || '').toLowerCase().includes(q) ||
       (acc.group || '').toLowerCase().includes(q)
     )
@@ -89,6 +113,9 @@ async function handleCopyEmail(email: string) {
 
 // Create Inbox modal
 const createOpen = ref(false)
+const generated=ref('')
+const automatic=ref(true)
+const prefs=reactive<Preferences>({pattern:'mixed',randomLength:10,startsWith:''})
 const createSubmitting = ref(false)
 const createForm = reactive({
   prefix: '',
@@ -108,26 +135,34 @@ function openCreateModal() {
   createForm.prefix = ''
   createForm.domain = inboxDomainOptions.value[0] || ''
   createForm.name = ''
-  createForm.group = ''
+  createForm.group = '手动创建'
+  const {pattern,randomLength,startsWith}=props.state.settings
+  Object.assign(prefs,{pattern,randomLength,startsWith})
+  automatic.value=true
+  generated.value=''
   createOpen.value = true
 }
 
+const localPart=computed(()=>automatic.value?generated.value:createForm.prefix.trim().toLowerCase())
 const previewAddress = computed(() => {
-  const prefix = createForm.prefix.trim() || `<随机 ${props.state.settings.randomLength || 8} 位>`
+  const prefix = localPart.value || '…'
   const domain = createForm.domain.trim() || props.state.settings.defaultDomain || '域名'
   return `${prefix}@${domain}`
 })
 
+const conflict=computed(()=>props.state.accounts.some(a=>a.email.toLowerCase()===previewAddress.value.toLowerCase()))
 async function submitCreateInbox() {
+  if (conflict.value || localPart.value.length<2 || createSubmitting.value) return
   createSubmitting.value = true
   try {
     const res = await postCreateInbox({
-      prefix: createForm.prefix,
+      prefix: localPart.value,
       domain: createForm.domain,
       name: createForm.name,
       group: createForm.group
     })
     createOpen.value = false
+    clearFilters()
     toast.success(res.email ? `已创建邮箱 ${res.email}` : '邮箱创建成功')
     await emit('refresh')
   } catch (err) {
@@ -283,7 +318,6 @@ async function submitDelete() {
         </div>
 
         <select
-          v-if="existingGroups.length > 0"
           v-model="groupFilter"
           class="select group-select"
           aria-label="按分组筛选"
@@ -300,6 +334,23 @@ async function submitDelete() {
         <Plus :size="15" />
         <span>创建邮箱</span>
       </button>
+    </div>
+
+    <div class="filters">
+      <select v-model="sourceFilter" class="select" aria-label="按创建客户端筛选">
+        <option value="">全部创建来源</option>
+        <option v-for="item in sources" :key="item.value" :value="item.value">{{ item.label }}</option>
+      </select>
+      <select v-model="callerFilter" class="select" aria-label="按调用客户端筛选" title="近 30 天成功操作过该邮箱的客户端，历史记录按名称归类">
+        <option value="">调用客户端 · 近 30 天</option>
+        <option v-for="caller in callers" :key="caller.value" :value="caller.value">{{caller.label}}</option>
+      </select>
+      <select v-model="domainFilter" class="select mono" aria-label="按邮箱后缀筛选">
+        <option value="">全部邮箱后缀</option>
+        <option v-for="suffix in suffixes" :key="suffix" :value="suffix">@{{ suffix }}</option>
+      </select>
+      <span class="field-hint">匹配 {{ filteredAccounts.length }} / {{ counts.all }}</span>
+      <button type="button" class="btn btn-ghost btn-sm" @click="clearFilters">重置筛选</button>
     </div>
 
     <div class="card">
@@ -348,18 +399,19 @@ async function submitDelete() {
                       <Shield :size="11" />
                       主账号
                     </span>
+                    <span v-if="!acc.primary" class="badge source-label" :title="acc.sourceName">{{acc.sourceName}}</span>
                     <span v-if="acc.managed" class="badge badge-success">
                       MCP 托管
                     </span>
                   </div>
                 </div>
               </td>
-              <td>{{ acc.name || '—' }}</td>
-              <td>
+              <td data-title="名称">{{ acc.name || '—' }}</td>
+              <td data-title="分组">
                 <span v-if="acc.group" class="badge">{{ acc.group }}</span>
                 <span v-else class="muted-text">未分组</span>
               </td>
-              <td class="num">
+              <td class="num" data-title="未读">
                 <span
                   v-if="acc.unread > 0"
                   class="badge badge-info"
@@ -410,25 +462,32 @@ async function submitDelete() {
     <BaseModal
       :open="createOpen"
       title="创建新邮箱"
-      subtitle="留空前缀时由服务端按策略随机生成地址"
+      subtitle="本次选择仅用于当前地址，可在设置中保存默认偏好。"
       @close="createOpen = false"
     >
       <form id="create-inbox-form" class="modal-form" @submit.prevent="submitCreateInbox">
+        <div class="segmented">
+          <button type="button" class="segmented-btn" :class="{active:automatic}" @click="automatic=true">按偏好生成</button>
+          <button type="button" class="segmented-btn" :class="{active:!automatic}" @click="automatic=false">手动输入</button>
+        </div>
+        <PrefixRules v-if="automatic" v-model:pattern="prefs.pattern" v-model:length="prefs.randomLength"
+          v-model:starts-with="prefs.startsWith" @preview="generated=$event" />
         <div class="address-preview">
           <span class="preview-label">地址预览</span>
           <code class="mono preview-value">{{ previewAddress }}</code>
+          <span v-if="conflict" role="alert" class="field-hint">此地址已在邮箱列表中，请换一个。</span>
         </div>
 
         <div class="form-row-2">
-          <div class="field">
-            <label class="field-label" for="inbox-prefix">邮箱前缀（可选）</label>
+          <div v-if="!automatic" class="field">
+            <label class="field-label" for="inbox-prefix">完整前缀</label>
             <input
               id="inbox-prefix"
               v-model="createForm.prefix"
               type="text"
               class="input mono"
               autocomplete="off"
-              :placeholder="`留空则随机生成 ${state.settings.randomLength || 8} 位`"
+              minlength="2" maxlength="64" required placeholder="2–64 位"
             />
           </div>
 
@@ -497,7 +556,7 @@ async function submitDelete() {
           type="submit"
           form="create-inbox-form"
           class="btn btn-primary"
-          :disabled="createSubmitting"
+          :disabled="createSubmitting || conflict || localPart.length<2"
         >
           <Loader2 v-if="createSubmitting" :size="14" class="spin" />
           <span>{{ createSubmitting ? '创建中...' : '确认创建' }}</span>
@@ -626,7 +685,12 @@ async function submitDelete() {
   gap: 14px;
 }
 
+.filters { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+.filters .select {width:min(215px,100%);min-width:0}
+.source-label {max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block}
+@media(max-width:600px){.filters .select{flex:1 1 43%}.filters .field-hint{flex-basis:55%}}
 .group-select {
+  max-width: 220px;
   width: auto;
   min-width: 120px;
 }
@@ -709,6 +773,23 @@ async function submitDelete() {
   word-break: break-all;
 }
 
+@media (max-width: 780px) {
+  .toolbar-group {width:100%;min-width:0}
+  .toolbar-group .search-box {flex:1 1 100%;min-width:0;max-width:none}
+  .toolbar-group .segmented {flex:1 1 auto;justify-content:space-evenly}
+  .toolbar-group .group-select {flex:1;min-width:110px;max-width:100%}
+  .toolbar > .btn {width:100%}
+  .data-table, .data-table tbody {display:block}
+  .data-table thead {display:none}
+  .data-table tr {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) auto;gap:10px;padding:14px;border-bottom:1px solid var(--border-subtle)}
+  .data-table tr:last-child {border:0}
+  .data-table td {padding:0;border:0;min-width:0;overflow-wrap:anywhere}
+  .data-table td:first-child,.data-table td:last-child {grid-column:1/-1}
+  .data-table td[data-title]::before {content:attr(data-title);display:block;color:var(--text-muted);font-size:12px;margin-bottom:3px}
+  .data-table .badge {white-space:normal;max-width:100%;overflow-wrap:anywhere}
+  .email-copy-btn {max-width:100%;overflow-wrap:anywhere}
+  .actions-cell {justify-content:space-between;flex-wrap:wrap}
+}
 @media (max-width: 560px) {
   .form-row-2 {
     grid-template-columns: 1fr;

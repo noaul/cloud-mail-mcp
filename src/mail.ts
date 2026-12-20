@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod/v3";
+import { generatePrefix, modes, type PrefixMode } from "./prefix";
 
 type Args = Record<string, unknown>;
 type Account = { id: number; email: string; name: string };
@@ -9,11 +10,12 @@ type Letter = {
 };
 export type MailContext = {
   permissions: string[];
-  settings: { defaultDomain: string; randomLength: number; allowDelete: boolean; enabled: boolean };
+  settings: { defaultDomain: string; randomLength: number; pattern?: PrefixMode; startsWith?: string; allowDelete: boolean; enabled: boolean };
   call: (action: string, args: Args) => Promise<any>;
   allowed: (accountId: number) => Promise<boolean>;
   created: (account: Account, group: string) => Promise<void>;
-  group: (accountId: number, group?: string) => Promise<string>;
+  group: (accountId: number, group?: string, primary?:boolean) => Promise<string>;
+  source?: (accountId:number,primary:boolean) => string;
   quota: (kind: "create" | "send") => Promise<void>;
   draft: (input: Letter, submit: boolean) => Promise<unknown>;
   drafts: (action: "list" | "status" | "submit" | "cancel", id?: string) => Promise<unknown>;
@@ -24,7 +26,7 @@ const id = z.number().int().positive().safe();
 const line = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\x00-\x1f\x7f]+$/);
 const address = z.string().max(254).email();
 const message = { accountId: id, emailId: id };
-const length = z.number().int().min(4).max(64);
+const length = z.number().int().min(2).max(64);
 const draftId = line(128);
 const maxFileBytes = 1024 * 1024;
 function validBase64(s: string) {
@@ -123,11 +125,6 @@ function define<S extends z.ZodRawShape>(
   };
 }
 
-function randomPrefix(size: number) {
-  const alphabet = "abcdefghijkmnpqrstuvwxyz23456789";
-  return Array.from(crypto.getRandomValues(new Uint8Array(size)), b => alphabet[b % alphabet.length]).join("");
-}
-
 const draftMeta = z.object({
   id: draftId, accountId: id, status: z.string(), subject: z.string().optional(),
   created: z.number().optional(), createdAt: z.union([z.string(), z.number()]).optional(),
@@ -152,24 +149,32 @@ async function getDraft(ctx: MailContext, key: string, track: Track, submitting 
 
 const tools = {
   domain_list: define("列出可用域名", "read", {}, async ctx => ctx.call("domains", {})),
-  inbox_list: define("列出已授权邮箱和未读数", "read", { group: line(64).optional() }, async (ctx, args) => {
+  inbox_list: define("列出已授权邮箱和未读数，按分组、后缀或创建来源 ID 筛选", "read", { group: line(64).optional(), domain: line(254).optional(), source: line(180).optional() }, async (ctx, args) => {
     const rows = [];
     for (const {id, email, name, unread, primary} of await ctx.call("accounts", {})) {
       if (!await ctx.allowed(id)) continue;
-      const group = await ctx.group(id);
-      if (!args.group || args.group === group) rows.push({id, email, name, unread, primary, group});
+      if (args.domain && email.split('@').pop()?.toLowerCase() !== args.domain.toLowerCase().replace(/^@/,'')) continue;
+      const group = await ctx.group(id, undefined, primary);
+      const source = ctx.source?.(id,primary);
+      if (args.source && args.source !== source) continue;
+      if (!args.group || args.group === group) rows.push({id, email, name, unread, primary, group, ...(source?{source}:{})});
     }
     return rows;
   }),
-  inbox_create: define("创建新地址。省略 prefix 时随机生成，不恢复已删除地址", "create", {
-    domain: line(253).optional(), prefix: line(64).regex(/^[a-z0-9_][a-z0-9_.-]*$/i).optional(),
+  inbox_create: define("创建新地址。指定 prefix 或按偏好生成。length 含 startsWith，共 2–64 位。repeat 为重复，sequence 为升序，reverse 为降序。", "create", {
+    domain: line(253).optional(), prefix: z.string().trim().min(2,"前缀至少两位").max(64).regex(/^[a-z0-9_][a-z0-9_.-]*$/i).optional(),
+    pattern: z.enum(modes).optional(), startsWith: z.string().trim().max(63).regex(/^[a-z0-9]*$/i).optional(),
     length: length.optional(), name: line(30).optional(), group: line(64).optional(), token: line(4096).optional(),
   }, async (ctx, args, track) => {
-    if (args.prefix && args.length) throw new Error("指定 prefix 后不能指定随机长度");
+    if (args.prefix && (args.length || args.pattern || args.startsWith!==undefined)) throw new Error("指定完整前缀时请勿同时指定生成规则");
     const domains: string[] = await ctx.call("domains", {});
     const domain = (args.domain ?? (ctx.settings.defaultDomain || domains[0]))?.toLowerCase();
     if (!domain || !domains.includes(domain)) throw new Error("域名不可用");
-    const prefix = args.prefix?.toLowerCase() ?? randomPrefix(length.parse(args.length ?? ctx.settings.randomLength));
+    const prefix = args.prefix?.toLowerCase() ?? generatePrefix({
+      randomLength: length.parse(args.length ?? ctx.settings.randomLength),
+      pattern: args.pattern ?? ctx.settings.pattern ?? 'mixed',
+      startsWith: args.startsWith ?? ctx.settings.startsWith ?? ''
+    });
     const email = address.parse(prefix + "@" + domain);
     await ctx.quota("create");
     // The create RPC must atomically reject previously deleted addresses.
@@ -231,9 +236,9 @@ const tools = {
     await ctx.call("organize", args);
     return {...args, ok: true};
   }),
-  email_compose: define("新建、回复或转发纯文本邮件并提交审批，不直接发送", "send",
+  email_compose: define("立即发送、回复或转发邮件，仅在用户明确要求发送时调用。结果为 unknown 时请核对已发送记录，勿自动重试。", "send",
     compose.shape, (ctx, args) => save(ctx, args, true)),
-  email_draft: define("create 保存草稿，list 列出，status/submit/cancel 按 id 查询、提交审批或取消", "send", {
+  email_draft: define("create 保存草稿，list 列出，status/submit/cancel 按 id 查询、立即发送或取消。仅在用户明确要求时发送", "send", {
     ...compose.partial().shape, id: draftId.optional(),
     action: z.enum(["create", "list", "status", "submit", "cancel"]).default("create"),
   }, async (ctx, {action, id, ...fields}, track) => {
@@ -259,7 +264,7 @@ const tools = {
     if (action === "submit") await ctx.quota("send");
     return receipt(await ctx.drafts(action, id));
   }),
-  email_status: define("按草稿 id 查询审批与发送状态", "send", { id: draftId },
+  email_status: define("按草稿 id 查询发送状态", "send", { id: draftId },
     (ctx, {id}, track) => getDraft(ctx, id, track)),
 };
 

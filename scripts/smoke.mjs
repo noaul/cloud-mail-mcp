@@ -28,7 +28,16 @@ export async function smoke(query){
     }
     assert(ready,'Health probe failed')
     await call('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'release-check',version:'1'}})
-    assert.equal((await call('tools/list')).tools.length,11)
+    for(let i=0;i<6;i++){
+      const tools=(await call('tools/list')).tools
+      const create=tools.find(t=>t.name==='inbox_create')?.inputSchema.properties
+      const list=tools.find(t=>t.name==='inbox_list')?.inputSchema.properties
+      const send=tools.find(t=>t.name==='email_compose')?.description
+      if(tools.length===11 && create?.length.minimum===2 && create?.pattern && create?.startsWith && list?.domain && list?.source && send?.includes('立即发送'))break
+      assert(i<5,'Expected new mailbox filters, prefix rules and direct sending')
+      await pause(2500)
+    }
+    console.log('PASS live prefix, filter and direct-send schemas')
     const invoke=async name=>JSON.parse((await call('tools/call',{name,arguments:{}})).content[0].text)
     assert((await invoke('domain_list')).length>0,'No service domains')
     assert((await invoke('inbox_list')).length===0,'Address isolation failure')

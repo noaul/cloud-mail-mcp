@@ -257,7 +257,7 @@ async function runConnectionTest() {
             <code class="mono">Authorization: Bearer &lt;TOKEN&gt;</code> 请求头。
           </li>
           <li>
-            如客户端授予了 <code class="mono">send</code> 权限，外发邮件将先进入「发件审批 / 草稿」等待人工确认。
+            授予客户端 <code class="mono">send</code> 权限后，客户端可以直接发送邮件。如只需保存，请明确要求保存草稿。
           </li>
         </ol>
 
@@ -352,7 +352,7 @@ async function runConnectionTest() {
       <div class="card-header">
         <div>
           <h2 class="card-title">权限模型与安全约束</h2>
-          <p class="card-subtitle">所有外部调用均受细粒度权限、邮箱隔离范围与发件审批约束</p>
+          <p class="card-subtitle">所有外部调用均受细粒度权限、邮箱隔离范围与每日限额约束</p>
         </div>
       </div>
 
