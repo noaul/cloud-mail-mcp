@@ -1,0 +1,198 @@
+import type { AccessMode, AppState, Settings } from './types'
+
+export class ApiError extends Error {
+  status: number
+  payload: unknown
+
+  constructor(status: number, message: string, payload?: unknown) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.payload = payload
+  }
+}
+
+async function parseResponse(res: Response): Promise<unknown> {
+  const text = await res.text()
+  if (!text) return {}
+  try {
+    return JSON.parse(text)
+  } catch {
+    return { raw: text }
+  }
+}
+
+function extractErrorMessage(res: Response, data: unknown): string {
+  if (data && typeof data === 'object' && 'error' in data) {
+    const msg = (data as { error?: unknown }).error
+    if (typeof msg === 'string' && msg.trim()) {
+      return msg.trim()
+    }
+  }
+  if (res.status === 401) return '管理员会话已失效，请重新登录'
+  if (res.status === 403) return '没有执行该操作的权限'
+  if (res.status === 404) return '请求的接口或资源不存在'
+  return `请求失败（HTTP ${res.status}）`
+}
+
+async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...(init.headers as Record<string, string> | undefined)
+  }
+  if (init.body !== undefined && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json'
+  }
+
+  let res: Response
+  try {
+    res = await fetch(url, {
+      credentials: 'same-origin',
+      ...init,
+      headers
+    })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '网络连接异常'
+    throw new ApiError(0, `无法连接到服务端：${msg}`)
+  }
+
+  const data = await parseResponse(res)
+  if (!res.ok) {
+    throw new ApiError(res.status, extractErrorMessage(res, data), data)
+  }
+
+  return data as T
+}
+
+export function fetchState(): Promise<AppState> {
+  return requestJson<AppState>('/api/state', {
+    method: 'GET',
+    cache: 'no-store'
+  })
+}
+
+export function postLoginToken(token: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>('/api/login', {
+    method: 'POST',
+    body: JSON.stringify({ token })
+  })
+}
+
+export function postLogout(): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>('/api/logout', {
+    method: 'POST',
+    body: JSON.stringify({})
+  })
+}
+
+export function postSettings(settings: Settings): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>('/api/settings', {
+    method: 'POST',
+    body: JSON.stringify(settings)
+  })
+}
+
+export interface CreateClientPayload {
+  name: string
+  permissions: string[]
+  mode: AccessMode
+  accounts: number[]
+}
+
+export interface CreateClientResult {
+  ok?: boolean
+  token: string
+  id?: string
+}
+
+export function postCreateClient(
+  payload: CreateClientPayload
+): Promise<CreateClientResult> {
+  return requestJson<CreateClientResult>('/api/clients', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  })
+}
+
+export interface UpdateClientPayload {
+  id: string
+  permissions: string[]
+  mode: AccessMode
+  accounts: number[]
+}
+
+export function postUpdateClient(
+  payload: UpdateClientPayload
+): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>('/api/clients/update', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  })
+}
+
+export function postRevokeClient(id: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>('/api/revoke', {
+    method: 'POST',
+    body: JSON.stringify({ id })
+  })
+}
+
+export interface CreateInboxPayload {
+  prefix?: string
+  domain?: string
+  name?: string
+  group?: string
+}
+
+export function postCreateInbox(
+  payload: CreateInboxPayload
+): Promise<{ ok: boolean; email?: string }> {
+  const clean: CreateInboxPayload = {}
+  if (payload.prefix?.trim()) clean.prefix = payload.prefix.trim()
+  if (payload.domain?.trim()) clean.domain = payload.domain.trim()
+  if (payload.name?.trim()) clean.name = payload.name.trim()
+  if (payload.group?.trim()) clean.group = payload.group.trim()
+
+  return requestJson<{ ok: boolean; email?: string }>('/api/inboxes', {
+    method: 'POST',
+    body: JSON.stringify(clean)
+  })
+}
+
+export interface ManageInboxPayload {
+  action: 'rename' | 'group' | 'delete'
+  accountId: number
+  name?: string
+  group?: string
+  confirmEmail?: string
+}
+
+export function postManageInbox(
+  payload: ManageInboxPayload
+): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>('/api/manage', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  })
+}
+
+export interface DecisionPayload {
+  id: string
+  action: 'approve' | 'reject' | 'submit'
+}
+
+export function postDecision(
+  payload: DecisionPayload
+): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>('/api/decision', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  })
+}
+
+export function postTestEndpoint(): Promise<Record<string, unknown>> {
+  return requestJson<Record<string, unknown>>('/api/test', {
+    method: 'POST',
+    body: JSON.stringify({})
+  })
+}

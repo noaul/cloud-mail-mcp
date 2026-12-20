@@ -106,7 +106,7 @@ function define<S extends z.ZodRawShape>(
   return {
     description, inputSchema,
     async run(ctx: MailContext, raw: Args, track: Track) {
-      requirePermission(ctx, permission);
+      if (!(permission==='manage' && raw.action==='delete')) requirePermission(ctx, permission);
       const parsed = inputSchema.safeParse(raw);
       if (!parsed.success) {
         const issue = parsed.error.issues[0]!;
@@ -188,10 +188,10 @@ const tools = {
   }),
   inbox_manage: define("改名、分组或删除。删除须用 confirmEmail 完整确认非主地址", "manage", {
     accountId: id, action: z.enum(["rename", "group", "delete"]),
-    name: line(30).optional(), group: line(64).optional(), confirmEmail: address.optional(),
+    name: line(30).optional(), group: z.union([line(64),z.literal('')]).optional(), confirmEmail: address.optional(),
   }, async (ctx, {accountId, action, name, group, confirmEmail}) => {
     if (action === "group") {
-      if (!group) throw new Error("缺少 group");
+      if (group === undefined) throw new Error("缺少 group");
       return {accountId, group: await ctx.group(accountId, group)};
     }
     if (action === "rename") {

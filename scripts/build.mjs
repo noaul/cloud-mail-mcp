@@ -1,0 +1,9 @@
+import { build } from 'esbuild'
+import { readFileSync, readdirSync } from 'node:fs'
+const files={'/':readFileSync('web/dist/index.html','utf8')}
+for(const name of readdirSync('web/dist/assets')){
+  if(!/\.(js|css)$/.test(name))throw Error('Unsupported asset: '+name)
+  files['/assets/'+name]=readFileSync('web/dist/assets/'+name,'utf8')
+}
+await build({entryPoints:['src/index.ts'],format:'esm',platform:'browser',conditions:['workerd','worker'],external:['cloudflare:*','node:*'],
+  target:'es2022',bundle:true,minify:true,define:{STATIC:JSON.stringify(files)},outfile:'dist/worker.mjs'})
