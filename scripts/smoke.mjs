@@ -55,8 +55,17 @@ async function restSmoke(query,mcpKey){
   const id='api:'+randomUUID(),key='cma_'+randomBytes(32).toString('hex')
   const hash=createHash('sha256').update(key).digest('hex')
   const policy=JSON.stringify({permissions:['read'],perMinute:30,createLimit:0,ai:false})
-  const get=(path,secret=key)=>fetch('https://mails.uov.me/api/v1/'+path,{
-    headers:{Authorization:'Bearer '+secret},signal:AbortSignal.timeout(10000),redirect:'error'})
+  // During rollout successive requests can reach different Worker versions.
+  // The old admin router replies 405 to REST GETs. Never retry writes or auth failures.
+  const get=async(path,secret=key)=>{
+    for(let i=0;;i++){
+      const response=await fetch('https://mails.uov.me/api/v1/'+path,{
+        headers:{Authorization:'Bearer '+secret},signal:AbortSignal.timeout(10000),redirect:'error'})
+      if(response.status!==405||i===7)return response
+      await response.body?.cancel()
+      await pause(3000)
+    }
+  }
   await query('INSERT INTO api_keys VALUES(?,?,?,?,1,?)',[id,'REST 发布验证',hash,policy,Date.now()])
   try{
     for(let i=0;i<8;i++){
