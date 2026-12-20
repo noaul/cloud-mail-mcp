@@ -74,7 +74,7 @@ export default {
     const out=new Response(res.body,res)
     out.headers.set('Cache-Control',new URL(req.url).pathname.startsWith('/assets/')&&res.ok?'public, max-age=31536000, immutable':'no-store')
     out.headers.set('X-Content-Type-Options','nosniff')
-    out.headers.set('Referrer-Policy','no-referrer')
+    out.headers.set('Referrer-Policy',new URL(req.url).pathname==='/oauth/authorize'?'origin':'no-referrer')
     out.headers.set('X-Frame-Options','DENY')
     return out
   },

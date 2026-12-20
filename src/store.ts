@@ -69,8 +69,9 @@ export class Store {
   }
   async quota(settings: Settings,kind:'create'|'send') {
     const limit=kind==='create'?settings.createLimit:settings.sendLimit
+    ensure(limit>0,'此操作的每日额度为零',429)
     const used=await this.stmt('INSERT INTO quotas VALUES (?,?,1) ON CONFLICT(day,kind) DO UPDATE SET used=used+1 WHERE used<? RETURNING used',today(),kind,limit).first()
-    ensure(used && limit>0,'今日操作额度已用完',429)
+    ensure(used,'今日操作额度已用完',429)
   }
   async boxes(){
     return new Map((await this.stmt('SELECT id,managed,label FROM boxes').all<Box>()).results.map(b=>[b.id,b]))
@@ -133,7 +134,7 @@ export class Store {
     ensure(row && ['pending','draft'].includes(row.status),'邮件已处理',409)
     if(action==='reject')return this.transition(row,'rejected')
     ensure(s.enabled,'服务已关闭')
-    const c=await this.getClient(row.client)
+    const c=await this.getClient(row.client).catch(()=>{throw new Problem('授权已撤销，无法发件',403)})
     const ctx=await this.context(c,s)
     const data:Letter=JSON.parse(row.payload)
     ensure(c.permissions.includes('send') && await ctx.allowed(row.accountId) && row.accountId===data.accountId && (!data.attachments?.length||c.permissions.includes('attachment')),'客户端授权已变更',403)

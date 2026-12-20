@@ -250,7 +250,7 @@ async function runConnectionTest() {
             >
               「客户端授权」
             </button>
-            新建客户端，按需勾选权限与邮箱访问范围（建议默认选择「仅 MCP 托管邮箱」）。
+            新建客户端，按需勾选权限与邮箱访问范围（建议选择「托管邮箱与额外授权」，不额外勾选旧邮箱）。
           </li>
           <li>
             复制系统生成的访问令牌（仅展示一次），填入客户端的
@@ -331,6 +331,19 @@ async function runConnectionTest() {
           </div>
           <pre>{{ oauthConfigJson }}</pre>
         </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header"><h2 class="card-title">在常用客户端中连接</h2></div>
+      <div class="card-body">
+        <ol class="steps-list">
+          <li><strong>Gemini 网页版</strong> 进入 Settings → Connected Apps → Custom apps，填写上方服务地址并完成登录。在已开放自定义应用的账号上，可在手机端复用。</li>
+          <li><strong>Codex CLI</strong> 运行 <code>codex mcp add cloud-mail --url https://mails.uov.me/mcp</code>，再运行 <code>codex mcp login cloud-mail</code> 完成授权。网页云任务的工具列表可能不同。</li>
+          <li><strong>ChatGPT 网页版</strong> 如果当前工作区允许添加自定义 MCP 服务器，在插件管理中添加此地址，使用 OAuth 登录。</li>
+          <li><strong>小米手机</strong> 在支持自定义请求头的 RikkaHub 等客户端选择 Streamable HTTP，填写服务地址和上面的 Authorization 请求头。请为每台设备单独创建令牌。</li>
+          <li>先尝试“列出已授权的邮箱”。如需创建新地址，另行授予 create 权限。需要阅读的邮件会进入客户端上下文，验证码遮盖不能识别所有敏感内容。</li>
+        </ol>
       </div>
     </section>
 

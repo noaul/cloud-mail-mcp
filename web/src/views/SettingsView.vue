@@ -137,7 +137,7 @@ async function handleSave() {
           <div class="switch-info">
             <div class="switch-title">启用 MCP 服务</div>
             <div class="switch-desc">
-              关闭后所有外部 MCP 客户端请求将被暂停拒绝，管理员后台仍可正常访问与审批。
+              关闭后所有外部 MCP 客户端请求将被暂停拒绝，管理员仍可登录管理台，发信审批暂停执行。
             </div>
           </div>
           <button

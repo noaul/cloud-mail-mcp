@@ -361,7 +361,7 @@ async function confirmRevoke() {
               <span class="num">创建于 {{ formatDateTime(client.created) }}</span>
               <span class="meta-sep">·</span>
               <span class="mono">ID: {{ client.id }}</span>
-              <template v-if="client.mode === 'selected'">
+              <template v-if="client.mode === 'selected' || (client.mode === 'managed' && client.accounts.length)">
                 <span class="meta-sep">·</span>
                 <span>
                   授权邮箱（{{ client.accounts.length }}）：

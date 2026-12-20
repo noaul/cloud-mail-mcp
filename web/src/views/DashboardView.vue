@@ -136,7 +136,7 @@ async function handleCopyEndpoint() {
     <section class="kpi-grid">
       <div class="kpi-card">
         <div class="kpi-head">
-          <span>累计工具调用</span>
+          <span>今日工具调用</span>
           <Activity :size="16" />
         </div>
         <div class="kpi-value">{{ formatNumber(state.stats.calls) }}</div>
@@ -152,13 +152,13 @@ async function handleCopyEndpoint() {
         </div>
         <div class="kpi-value">{{ formatNumber(state.accounts.length) }}</div>
         <div class="kpi-meta">
-          MCP 托管 {{ formatNumber(managedCount) }} · 累计创建 {{ formatNumber(state.stats.created) }} · 未读 {{ formatNumber(totalUnread) }}
+          MCP 托管 {{ formatNumber(managedCount) }} · 今日创建 {{ formatNumber(state.stats.created) }} · 未读 {{ formatNumber(totalUnread) }}
         </div>
       </div>
 
       <div class="kpi-card">
         <div class="kpi-head">
-          <span>已发送邮件</span>
+          <span>今日已发送</span>
           <Send :size="16" />
         </div>
         <div class="kpi-value">{{ formatNumber(state.stats.sent) }}</div>
@@ -253,7 +253,7 @@ async function handleCopyEndpoint() {
               <Clock :size="16" />
               <span>最近调用日志</span>
             </h2>
-            <p class="card-subtitle">实时展示最新 MCP 工具执行记录</p>
+            <p class="card-subtitle">最近的工具调用和管理操作</p>
           </div>
           <button
             type="button"
