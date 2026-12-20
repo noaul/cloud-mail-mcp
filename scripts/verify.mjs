@@ -61,7 +61,9 @@ try{
   assert.ok((await tool('inbox_manage',remove)).isError)
   const msg={accountId:2,to:['recipient@example.org'],text:'demo',subject:'demo',attachments:[{name:'hello.txt',base64:'YWJj'}]}
   const draft=await ok('email_compose',msg)
+  assert.equal((await ok('email_compose',msg)).id,draft.id)
   const snapshot=await json('/api/state')
+  assert.equal(snapshot.drafts.length,1)
   assert.deepEqual(snapshot.drafts[0].attachments,[{name:'hello.txt'}])
   const approve=()=>call('/api/decision',{action:'approve',id:draft.id})
   const results=await Promise.all([approve(),approve()])

@@ -4,7 +4,7 @@ from playwright.sync_api import sync_playwright
 import json, os
 root=Path(__file__).resolve().parent.parent
 dist=root/"web"/"dist"
-state={"endpoint":"https://mails.uov.me/mcp","settings":{"enabled":True,"allowDelete":False,"defaultDomain":"","createLimit":20,"sendLimit":30,"randomLength":10},"domains":["example.org"],"accounts":[{"id":1,"name":"主账号","email":"root@example.org","primary":True,"managed":False,"unread":1,"group":""},{"id":2,"name":"测试","email":"example@example.org","primary":False,"managed":True,"unread":5,"group":"归档"}],"clients":[],"drafts":[],"logs":[],"stats":{"calls":0,"created":1,"sent":0}}
+state={"endpoint":"https://mails.uov.me/mcp","settings":{"enabled":True,"allowDelete":False,"defaultDomain":"example.org","createLimit":20,"sendLimit":30,"randomLength":10},"domains":["example.net","example.org"],"accounts":[{"id":1,"name":"主账号","email":"root@example.org","primary":True,"managed":False,"unread":1,"group":""},{"id":2,"name":"测试","email":"example@example.org","primary":False,"managed":True,"unread":5,"group":"归档"}],"clients":[],"drafts":[],"logs":[],"stats":{"calls":0,"created":1,"sent":0}}
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.environ.get('MCP_TEST_BROWSER'))
     for width in (390,1366):
@@ -29,6 +29,9 @@ with sync_playwright() as p:
             assert page.evaluate("document.documentElement.scrollWidth")<=width, (width,tab)
             if tab=="inboxes":
                 assert page.get_by_role('button',name='删除',exact=True).last.is_disabled()
+                page.get_by_role('button',name='创建邮箱',exact=True).first.click(timeout=3000)
+                assert page.locator('#inbox-domain').input_value(timeout=3000)=='example.org'
+                page.keyboard.press("Escape")
             if os.environ.get("MCP_TEST_SCREEN") and tab=="dashboard":
                 page.screenshot(path=str(Path(os.environ['MCP_TEST_SCREEN'])/('console-'+str(width)+'.png')))
         assert not errors, errors

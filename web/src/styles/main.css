@@ -356,7 +356,7 @@ a:hover {
   flex-shrink: 0;
 }
 
-.mobile-menu-btn {
+.btn.mobile-menu-btn {
   display: none;
 }
 
@@ -1037,7 +1037,7 @@ a:hover {
     z-index: 25;
   }
 
-  .mobile-menu-btn {
+  .btn.mobile-menu-btn {
     display: inline-flex;
   }
 

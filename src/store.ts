@@ -109,9 +109,16 @@ export class Store {
         const payload=JSON.stringify(letter)
         ensure(new TextEncoder().encode(payload).length<=1800000,'正文和附件总量超出草稿容量')
         const id=crypto.randomUUID(), now=Date.now(), status=submit?'pending':'draft'
-        await this.stmt('INSERT INTO drafts SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM drafts WHERE client=? AND status IN (\'pending\',\'draft\'))<100',id,c.id,letter.accountId,status,payload,now,now,c.id)
-          .run().then(r=>ensure(r.meta.changes,'待处理草稿过多'))
-        return {id,status}
+        // Atomically coalesce identical pending submissions from a retrying client.
+        const key=c.id+':'+status+':'+await digest(payload)
+        const [,inserted]=await this.env.DB.batch([
+          this.stmt('INSERT INTO retries VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET id=excluded.id,expires=excluded.expires WHERE expires<=?',key,id,now+300000,now),
+          this.stmt("INSERT INTO drafts SELECT ?,?,?,?,?,?,? WHERE (SELECT id FROM retries WHERE key=?)=? AND (SELECT COUNT(*) FROM drafts WHERE client=? AND status IN ('pending','draft'))<100",id,c.id,letter.accountId,status,payload,now,now,key,id,c.id)
+        ])
+        if(inserted.meta.changes)return {id,status}
+        const prior=await this.stmt('SELECT drafts.id,status FROM retries JOIN drafts ON retries.id=drafts.id WHERE retries.key=? AND drafts.client=?',key,c.id).first()
+        ensure(prior,'待处理草稿过多')
+        return prior
       },
       drafts:async(action,id)=>{
         if(action==='list')return (await this.stmt('SELECT id,accountId,status,created,json_extract(payload,\'$.subject\') subject FROM drafts WHERE client=? ORDER BY created DESC LIMIT 100',c.id).all()).results
@@ -175,6 +182,7 @@ export class Store {
     await this.env.DB.batch([
       this.stmt('DELETE FROM logs WHERE created<?',cutoff),
       this.stmt('DELETE FROM sessions WHERE expires<?',Date.now()),
+      this.stmt('DELETE FROM retries WHERE expires<?',Date.now()),
       this.stmt('DELETE FROM quotas WHERE day<?',cutoff),
       this.stmt("UPDATE drafts SET status='unknown' WHERE status='sending' AND updated<?",Date.now()-900000),
       this.stmt("DELETE FROM drafts WHERE updated<? AND status NOT IN ('pending','draft')",cutoff)

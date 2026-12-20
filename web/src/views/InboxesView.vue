@@ -100,9 +100,7 @@ const createForm = reactive({
 const inboxDomainOptions = computed(() => {
   const list = [...props.state.domains]
   const def = props.state.settings.defaultDomain?.trim()
-  if (def && !list.includes(def)) {
-    list.unshift(def)
-  }
+  if (def && list.includes(def)) return [def, ...list.filter(d => d !== def)]
   return list
 })
 
@@ -459,13 +457,13 @@ async function submitDelete() {
 
         <div class="form-row-2">
           <div class="field">
-            <label class="field-label" for="inbox-name">备注名称（可选）</label>
+            <label class="field-label" for="inbox-name">发件显示名（可选）</label>
             <input
               id="inbox-name"
               v-model="createForm.name"
               type="text"
               class="input"
-              placeholder="例如：测试注册、告警通知"
+              placeholder="收件人可见，私有备注可用分组"
             />
           </div>
 
