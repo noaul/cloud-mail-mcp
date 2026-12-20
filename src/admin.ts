@@ -1,6 +1,7 @@
 import { z } from 'zod/v3'
 import { admin, day, digest, ensure, origin, policySchema, Problem, random, settingsSchema, Store } from './store'
 import { runMail } from './mail'
+import { keyAdmin, listKeys } from './keys'
 
 const mailOrigin='https://mail.uov.me'
 export function redirect(location:string,cookie?:string) {
@@ -32,7 +33,8 @@ export async function login(req:Request,db:Store){
   const url=new URL(req.url)
   if(url.pathname==='/admin/login'&&req.method==='GET'){
     const target=new URL(url.searchParams.get('return')||'/',origin)
-    const dest=target.origin===origin&&target.pathname==='/oauth/authorize'?target.pathname+target.search:'/'
+    const dest=target.href===origin+'/#/api' ? '/#/api' :
+      target.origin===origin&&target.pathname==='/oauth/authorize'?target.pathname+target.search:'/'
     const secret=random(),state=await digest(secret)
     await db.stmt("INSERT INTO sessions VALUES(?,'state',?,?)",state,dest,Date.now()+300000).run()
     return redirect(mailOrigin+'/mcp-connect?state='+state,cookie('login',secret,300))
@@ -56,7 +58,7 @@ export async function api(req:Request,db:Store){
   const path=new URL(req.url).pathname.slice(5)
   if(req.method==='GET'&&path==='state'){
     ensure(await logged(req,db),'请先登录',401)
-    return Response.json(await db.state(await db.settings()))
+    return Response.json({...await db.state(await db.settings()),keys:await listKeys(db)})
   }
   ensure(req.method==='POST','不支持的操作',405)
   sameOrigin(req)
@@ -83,6 +85,9 @@ export async function api(req:Request,db:Store){
   let ok=false, result:Response
   try{
     switch(path){
+      case 'keys': case 'keys/update': case 'keys/enable': case 'keys/revoke':{
+        result=good(await keyAdmin(db,path,body));break
+      }
       case 'settings':{
         const data=settingsSchema.parse(body)
         if(data.defaultDomain)ensure((await db.env.MAIL.call('domains',{})).includes(data.defaultDomain),'默认域名不可用')
@@ -124,7 +129,7 @@ export async function api(req:Request,db:Store){
     ok=true
     return result
   }finally{
-    if(['clients','clients/update','revoke','settings','drafts','test'].includes(path))
+    if(['keys','keys/update','keys/enable','keys/revoke','clients','clients/update','revoke','settings','drafts','test'].includes(path))
       await db.log(admin.name,path==='drafts'?'drafts.'+String(body.action).slice(0,12):path,ok)
   }
 }

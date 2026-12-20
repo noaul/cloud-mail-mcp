@@ -90,5 +90,6 @@ export function buildAdminLoginUrl(): string {
   if (ret) {
     return `/admin/login?return=${encodeURIComponent(ret)}`
   }
+  if (['#/api','#api'].includes(window.location.hash)) return '/admin/login?return=%2F%23%2Fapi'
   return '/admin/login'
 }

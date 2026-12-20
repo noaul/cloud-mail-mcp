@@ -2,6 +2,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
 import { strict as assert } from 'node:assert'
 import { createHash } from 'node:crypto'
+import { verifyRest } from './verify-rest.mjs'
 const base='https://mails.uov.me'
 const mf=new Miniflare(convertV4MiniflareOptions({workers:[
   {name:'gateway',modules:true,scriptPath:'dist/worker.mjs',compatibilityDate:'2026-12-01',compatibilityFlags:['nodejs_compat','global_fetch_strictly_public'],d1Databases:['DB'],kvNamespaces:['OAUTH_KV'],serviceBindings:{MAIL:{name:'mail',entrypoint:'Bridge'}}},
@@ -15,8 +16,12 @@ const mf=new Miniflare(convertV4MiniflareOptions({workers:[
       if(action==="domains")return ["example.org"]
       const a={id:2,email:"new@example.org",name:"new",primary:false}
       const b={id:3,email:"xy@example.org",name:"xy",primary:false}
-      if(action==="accounts")return [{id:1,email:"root@example.org",primary:true},a,b,{id:4,email:"other@example.net",primary:false},{id:5,email:"old@example.net",primary:false}]
-      if(action==="create")return args.email===b.email?b:a
+      const qa={id:6,email:"qa@example.org",name:"QA",primary:false}
+      if(action==="accounts")return [qa,{id:1,email:"root@example.org",primary:true},a,b,{id:4,email:"other@example.net",primary:false},{id:5,email:"old@example.net",primary:false}]
+      if(action==="create")return args.email===qa.email?qa:args.email===b.email?b:a
+      const item={id:42,subject:'验证码 013513',text:'Your code is 013513',time:new Date().toISOString(),from:'noreply@example.org'}
+      if(action==="list"&&args.accountId===6)return [item]
+      if(action==="read"&&args.accountId===6&&args.emailId===42)return item
       if(action==="list")return []
       if(action==="send"){
         if(deliveries.has(args.subject))throw Error("duplicate send")
@@ -42,6 +47,7 @@ const mcp=async(token,method,params={})=>json('/mcp',{jsonrpc:'2.0',id:1,method,
 try{
   const db=await mf.getD1Database('DB','gateway')
   await db.exec(readFileSync('migrations/001.sql','utf8'))
+  await db.exec(readFileSync('migrations/003.sql','utf8'))
   const migrate=()=>db.exec(readFileSync('migrations/002.sql','utf8'))
   await db.exec("INSERT INTO boxes VALUES(5,1,'',42);")
   await db.exec("INSERT INTO logs VALUES('inbox_create','管理台',1,5,43);")
@@ -50,12 +56,13 @@ try{
   assert.equal((await call('/api/state')).status,401)
   assert.equal((await call('/mcp',{})).status,401)
   await json('/health')
-  const start=await call('/admin/login')
+  const start=await call('/admin/login?return=%2F%23%2Fapi')
   const state=new URL(start.headers.get('location')).searchParams.get('state')
   cookie=start.headers.get('set-cookie').split(';')[0]
   const exchange=()=>call('/admin/callback','ticket='+state,{Origin:'https://mail.uov.me','Content-Type':'application/x-www-form-urlencoded'})
   const auth=await exchange()
   assert.equal(auth.status,303)
+  assert.equal(auth.headers.get('location'),'/#/api')
   assert.equal((await exchange()).status,401)
   cookie=auth.headers.get('set-cookie').split(';')[0]
   const initial=await json('/api/state')
@@ -132,6 +139,7 @@ try{
   const cancelled=await ok('email_draft',{...msg,subject:'cancel'})
   assert.equal((await ok('email_draft',{id:cancelled.id,action:'cancel'})).status,'rejected')
   assert((await tool('email_draft',{id:cancelled.id,action:'submit'})).isError)
+  await verifyRest({db,call,json,mf,base,mcp,token})
   await json('/api/settings',{...initial.settings,allowDelete:true})
   await ok('inbox_manage',remove)
   await json('/api/revoke',{id})

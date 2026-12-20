@@ -35,7 +35,7 @@ function extractErrorMessage(res: Response, data: unknown): string {
   return `请求失败（HTTP ${res.status}）`
 }
 
-async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
+export async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
     ...(init.headers as Record<string, string> | undefined)

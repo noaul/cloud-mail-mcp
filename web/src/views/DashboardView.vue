@@ -87,7 +87,7 @@ async function handleCopyEndpoint() {
               class="status-dot"
               :class="state.settings.enabled ? 'on' : 'off'"
             />
-            {{ state.settings.enabled ? 'MCP 服务已启用' : 'MCP 服务已停用' }}
+            {{ state.settings.enabled ? 'MCP / API 服务已启用' : 'MCP / API 服务已停用' }}
           </span>
           <span
             class="badge"
@@ -271,7 +271,7 @@ async function handleCopyEndpoint() {
           </div>
           <div class="empty-state-title">暂无调用记录</div>
           <div class="empty-state-desc">
-            当已授权客户端调用 MCP 工具后，执行结果会自动记录于此。
+            当已授权客户端调用 MCP 或 REST API 后，执行结果会自动记录于此。
           </div>
         </div>
 

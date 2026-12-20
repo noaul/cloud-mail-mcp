@@ -78,7 +78,21 @@ export interface Stats {
   sent: number
 }
 
+export interface KeyPolicy {
+  name: string
+  permissions: string[]
+  ai: boolean
+  perMinute: number
+  createLimit: number
+}
+export interface ApiKey extends KeyPolicy {
+  id: string
+  enabled: boolean
+  created: number
+  used: number
+}
 export interface AppState {
+  keys: ApiKey[]
   settings: Settings
   domains: string[]
   accounts: Account[]
@@ -93,6 +107,7 @@ export type NavTab =
   | 'dashboard'
   | 'inboxes'
   | 'clients'
+  | 'api'
   | 'drafts'
   | 'logs'
   | 'settings'

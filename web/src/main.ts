@@ -2,4 +2,6 @@ import { createApp } from 'vue'
 import App from './App.vue'
 import './styles/main.css'
 
-createApp(App).mount('#app')
+import DocsView from './views/DocsView.vue'
+
+createApp(location.pathname === '/docs' ? DocsView : App).mount('#app')

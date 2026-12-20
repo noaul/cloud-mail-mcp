@@ -4,6 +4,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { ZodError } from 'zod/v3'
 import { registerMailTools } from './mail'
 import { api,login } from './admin'
+import { rest } from './rest'
 import { consent } from './oauth'
 import { digest, endpoint, ensure, type Env, origin, Problem, Store } from './store'
 declare const STATIC: Record<string,string>
@@ -51,6 +52,7 @@ async function route(req:Request,env:Env,ctx:ExecutionContext){
     await Promise.all([env.DB.prepare('SELECT id FROM settings LIMIT 1').first(),env.MAIL.call('domains',{})])
     return Response.json({ok:true})
   }
+  if(path==='/api/v1'||path.startsWith('/api/v1/'))return rest(req,new Store(env))
   if(path.startsWith('/api/'))return api(req,new Store(env))
   if(path.startsWith('/admin/'))return login(req,new Store(env))
   if(path==='/mcp'){

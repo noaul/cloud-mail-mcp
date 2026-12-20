@@ -138,16 +138,16 @@ async function handleSave() {
       <div class="card-header">
         <div>
           <h2 class="card-title">服务与安全开关</h2>
-          <p class="card-subtitle">控制 MCP 端点总开关及高危删除操作全局策略</p>
+          <p class="card-subtitle">控制 MCP 和 REST API 总开关及高危删除操作全局策略</p>
         </div>
       </div>
 
       <div class="switch-rows">
         <div class="switch-row">
           <div class="switch-info">
-            <div class="switch-title">启用 MCP 服务</div>
+            <div class="switch-title">启用 MCP 和 REST API 服务</div>
             <div class="switch-desc">
-              关闭后所有外部 MCP 客户端请求将被暂停拒绝，管理员仍可登录管理台。
+              关闭后暂停所有外部 MCP 和 REST API 请求，管理员仍可登录管理台。
             </div>
           </div>
           <button
@@ -155,7 +155,7 @@ async function handleSave() {
             role="switch"
             class="switch"
             :aria-checked="form.enabled"
-            aria-label="启用 MCP 服务"
+            aria-label="启用 MCP 和 REST API 服务"
             @click="form.enabled = !form.enabled"
           />
         </div>
@@ -265,7 +265,7 @@ async function handleSave() {
       <div class="card-header">
         <div>
           <h2 class="card-title">默认前缀偏好</h2>
-          <p class="card-subtitle">管理台和 MCP 创建地址时共用。单次创建可临时更改。</p>
+          <p class="card-subtitle">管理台、MCP 和 REST API 创建地址时共用。单次创建可临时更改。</p>
         </div>
       </div>
       <div class="card-body">

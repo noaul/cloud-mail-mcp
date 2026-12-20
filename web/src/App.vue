@@ -6,6 +6,7 @@ import {
   FileCheck2,
   Inbox,
   KeyRound,
+  Braces,
   LayoutDashboard,
   Loader2,
   LogOut,
@@ -26,6 +27,7 @@ import ClientsView from './views/ClientsView.vue'
 import DraftsView from './views/DraftsView.vue'
 import LogsView from './views/LogsView.vue'
 import SettingsView from './views/SettingsView.vue'
+import KeysView from './views/KeysView.vue'
 import GuideView from './views/GuideView.vue'
 import { ApiError, fetchState, postLogout } from './api'
 import { useTheme } from './composables/useTheme'
@@ -60,6 +62,12 @@ const NAV_ITEMS: NavItemDef[] = [
     icon: KeyRound
   },
   {
+    id: 'api',
+    label: 'API 管理',
+    desc: '管理密钥、权限与调用额度',
+    icon: Braces
+  },
+  {
     id: 'drafts',
     label: '发件记录 / 草稿',
     desc: '查看发送状态，管理未发送的草稿',
@@ -68,7 +76,7 @@ const NAV_ITEMS: NavItemDef[] = [
   {
     id: 'logs',
     label: '日志',
-    desc: 'MCP 工具调用记录与执行结果追踪',
+    desc: 'MCP 与 API 调用记录及执行结果',
     icon: ScrollText
   },
   {
@@ -120,6 +128,7 @@ function normalizeState(raw: AppState): AppState {
     },
     domains: Array.isArray(raw.domains) ? raw.domains : [],
     accounts: Array.isArray(raw.accounts) ? raw.accounts : [],
+    keys: Array.isArray(raw.keys) ? raw.keys : [],
     clients: Array.isArray(raw.clients) ? raw.clients : [],
     drafts: Array.isArray(raw.drafts) ? raw.drafts : [],
     logs: Array.isArray(raw.logs) ? raw.logs : [],
@@ -294,7 +303,7 @@ const draftCount = computed(() =>
             class="status-dot"
             :class="state.settings.enabled ? 'on' : 'off'"
           />
-          <span>{{ state.settings.enabled ? 'MCP 服务运行中' : 'MCP 服务已停用' }}</span>
+          <span>{{ state.settings.enabled ? 'MCP / API 运行中' : 'MCP / API 已停用' }}</span>
         </span>
       </div>
 
@@ -390,6 +399,8 @@ const draftCount = computed(() =>
           @refresh="loadState(true)"
           @unauthorized="handleUnauthorized"
         />
+        <KeysView v-else-if="activeTab === 'api'" :state="state"
+          @refresh="loadState(true)" @unauthorized="handleUnauthorized" />
         <DraftsView
           v-else-if="activeTab === 'drafts'"
           :state="state"

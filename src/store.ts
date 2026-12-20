@@ -4,6 +4,7 @@ import { modes, problem } from './prefix'
 export const origin = 'https://mails.uov.me'
 export const endpoint = origin + '/mcp'
 export interface Env {
+  AI?: Ai
   DB: D1Database
   OAUTH_KV: KVNamespace
   OAUTH_PROVIDER: import('@cloudflare/workers-oauth-provider').OAuthHelpers
@@ -98,7 +99,7 @@ export class Store {
   }
   async context(c:Client,settings:Settings):Promise<MailContext>{
     const boxes=await this.boxes()
-    const allowed=async(id:number)=>c.mode==='all'||c.accounts.includes(id)||(c.mode==='managed'&&!!boxes.get(id)?.managed)
+    const allowed=async(id:number)=>c.kind==='api' ? boxes.get(id)?.source===c.id : c.mode==='all'||c.accounts.includes(id)||(c.mode==='managed'&&!!boxes.get(id)?.managed)
     return {
       permissions:c.permissions,settings,allowed,
       call:async(action,args)=>{
@@ -112,11 +113,11 @@ export class Store {
       },
       created:async({id},label)=>{
         await this.env.DB.batch([
-          this.stmt('INSERT INTO boxes VALUES(?,1,?,?)',id,label,Date.now()),
+          this.stmt('INSERT INTO boxes VALUES(?,?,?,?)',id,+(c.kind!=='api'),label,Date.now()),
           this.stmt('INSERT OR REPLACE INTO box_origins (id,source,display) VALUES(?,?,?)',id,c.id,c.name)
         ])
-        boxes.set(id,{id,managed:1,label,source:c.id,display:c.name})
-        if(c.mode==='selected'){
+        boxes.set(id,{id,managed:+(c.kind!=='api'),label,source:c.id,display:c.name})
+        if(c.kind!=='api' && c.mode==='selected'){
           // Only the new address is added to the current policy.
           await this.stmt("UPDATE clients SET policy=json_insert(policy,'$.accounts[#]',?) WHERE id=? AND json_extract(policy,'$.mode')='selected'",id,c.id).run()
           c.accounts.push(id)
@@ -236,6 +237,7 @@ export class Store {
       this.stmt('DELETE FROM sessions WHERE expires<?',Date.now()),
       this.stmt('DELETE FROM retries WHERE expires<?',Date.now()),
       this.stmt('DELETE FROM quotas WHERE day<?',cutoff),
+      this.stmt('DELETE FROM api_rates WHERE id NOT IN (SELECT id FROM api_keys)'),
       this.stmt("UPDATE drafts SET status='unknown' WHERE status='sending' AND updated<?",Date.now()-900000),
       this.stmt("DELETE FROM drafts WHERE updated<? AND status NOT IN ('pending','draft')",cutoff)
     ])

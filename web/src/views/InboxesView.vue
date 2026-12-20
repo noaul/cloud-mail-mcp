@@ -35,6 +35,12 @@ const query = ref('')
 const scopeFilter = ref<'all' | 'managed' | 'primary'>('all')
 const groupFilter = ref('__all__')
 const sourceFilter = ref('')
+const channel = ref('')
+function channelOf(a:{source:string,primary:boolean}){
+  if(a.primary)return 'primary'
+  if(a.source?.startsWith('api:'))return 'api'
+  return ['admin','manual'].includes(a.source)?'manual':'mcp'
+}
 const callerFilter = ref('')
 const callers=computed(()=>options(new Map(props.state.accounts.flatMap(a=>(a.callers??[]).map(c=>[c.id,c.name] as const)))))
 const domainFilter = ref('')
@@ -49,7 +55,7 @@ function options(names:Map<string,string>){
 }
 function clearFilters(){
   groupFilter.value='__all__'
-  domainFilter.value=callerFilter.value=sourceFilter.value=query.value=''
+  channel.value=domainFilter.value=callerFilter.value=sourceFilter.value=query.value=''
   scopeFilter.value='all'
 }
 
@@ -65,6 +71,7 @@ const filteredAccounts = computed(() => {
   const q = query.value.trim().toLowerCase()
   return props.state.accounts.filter((acc) => {
     if (callerFilter.value && !acc.callers?.some(c=>c.id===callerFilter.value))return false
+    if (channel.value && channelOf(acc)!==channel.value) return false
     if (sourceFilter.value && acc.source!==sourceFilter.value) return false
     if (domainFilter.value && suffix(acc.email)!==domainFilter.value) return false
     if (scopeFilter.value === 'managed' && !acc.managed) return false
@@ -337,6 +344,10 @@ async function submitDelete() {
     </div>
 
     <div class="filters">
+      <select v-model="channel" class="select" aria-label="按创建方式筛选">
+        <option value="">全部创建方式</option><option value="manual">手动创建</option>
+        <option value="api">API 创建</option><option value="mcp">MCP 创建</option>
+      </select>
       <select v-model="sourceFilter" class="select" aria-label="按创建客户端筛选">
         <option value="">全部创建来源</option>
         <option v-for="item in sources" :key="item.value" :value="item.value">{{ item.label }}</option>
@@ -400,6 +411,7 @@ async function submitDelete() {
                       主账号
                     </span>
                     <span v-if="!acc.primary" class="badge source-label" :title="acc.sourceName">{{acc.sourceName}}</span>
+                    <span v-if="channelOf(acc)==='api'" class="badge badge-accent">API 创建</span>
                     <span v-if="acc.managed" class="badge badge-success">
                       MCP 托管
                     </span>

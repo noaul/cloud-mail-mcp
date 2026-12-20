@@ -42,9 +42,42 @@ export async function smoke(query){
     assert((await invoke('domain_list')).length>0,'No service domains')
     assert((await invoke('inbox_list')).length===0,'Address isolation failure')
     console.log('PASS live initialization, 11 tools, Cloud Mail binding, zero-mailbox policy')
+    await restSmoke(query,key)
   }finally{
     await query('DELETE FROM clients WHERE id=? AND hash=?',[id,hash])
     assert.equal((await request('tools/list')).status,401)
     console.log('PASS probe authorization revoked')
+  }
+}
+
+// Temporary scope-free mailbox list. Never attempt a create, send or delete on production.
+async function restSmoke(query,mcpKey){
+  const id='api:'+randomUUID(),key='cma_'+randomBytes(32).toString('hex')
+  const hash=createHash('sha256').update(key).digest('hex')
+  const policy=JSON.stringify({permissions:['read'],perMinute:30,createLimit:0,ai:false})
+  const get=(path,secret=key)=>fetch('https://mails.uov.me/api/v1/'+path,{
+    headers:{Authorization:'Bearer '+secret},signal:AbortSignal.timeout(10000),redirect:'error'})
+  await query('INSERT INTO api_keys VALUES(?,?,?,?,1,?)',[id,'REST 发布验证',hash,policy,Date.now()])
+  try{
+    for(let i=0;i<8;i++){
+      const docs=await fetch('https://mails.uov.me/docs',{signal:AbortSignal.timeout(10000)})
+      if(docs.ok && (await docs.text()).includes('/assets/'))break
+      assert(i<7,'New public docs not ready')
+      await pause(3000)
+    }
+    assert.equal((await get('domains',mcpKey)).status,401)
+    const domains=await get('domains')
+    assert.equal(domains.status,200)
+    assert((await domains.json()).domains.length>0)
+    const boxes=await get('inboxes')
+    assert.equal(boxes.status,200)
+    assert.deepEqual((await boxes.json()).inboxes,[])
+    assert.equal((await get('inboxes/1/code')).status,403)
+    console.log('PASS live REST docs, domains, mailbox isolation and code permission')
+  }finally{
+    await query('DELETE FROM api_keys WHERE id=? AND hash=?',[id,hash])
+    await query('DELETE FROM api_rates WHERE id=?',[id])
+    assert.equal((await get('domains')).status,401)
+    console.log('PASS REST probe authorization revoked')
   }
 }

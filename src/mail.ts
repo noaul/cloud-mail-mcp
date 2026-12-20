@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod/v3";
 import { generatePrefix, modes, type PrefixMode } from "./prefix";
+import { recognize } from "./codes";
 
 type Args = Record<string, unknown>;
 type Account = { id: number; email: string; name: string };
@@ -56,7 +57,13 @@ async function authorize(ctx: MailContext, accountId: number) {
 }
 
 function mask(value: unknown): string {
-  return String(value ?? "")
+  let text = String(value ?? "");
+  const codes = new Set(recognize("", text));
+  if (codes.size) {
+    text = text.replace(/[a-zA-Z0-9０-９Ａ-Ｚａ-ｚ]{4,8}|[０-９]{3}[ -][０-９]{3}/g,
+      word => codes.has(word.normalize("NFKC").replace(/[ -]/g,"")) ? "******" : word);
+  }
+  return text
     .replace(/(?:验证码|驗證碼|校验码|动态码|安全码|口令|\b(?:otp|passcode|code|one.time password)\b)(?:\s*(?:is|为|是))?[\s:：=-]*([a-z0-9]{4,12})\b/gi,
       (all, code) => all.slice(0, -code.length) + "******")
     .replace(/\b\d{3}[- ]\d{3}\b|\b\d{4,8}\b/g, "******");

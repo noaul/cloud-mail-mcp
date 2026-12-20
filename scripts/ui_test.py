@@ -23,6 +23,9 @@ with sync_playwright() as p:
             url=route.request.url
             if url.endswith('/api/state'):
                 route.fulfill(json=state)
+            elif url.endswith('/api/keys'):
+                posts.append(route.request.post_data_json)
+                route.fulfill(json={"token":"cma_"+"0"*64})
             elif url.endswith(('/api/settings','/api/inboxes','/api/drafts')):
                 posts.append(route.request.post_data_json)
                 if url.endswith('/api/settings'):
@@ -30,16 +33,27 @@ with sync_playwright() as p:
                 route.fulfill(json={"ok":True})
             elif '/assets/' in url:
                 route.fulfill(path=dist/'assets'/url.split('/')[-1])
-            elif url=='https://mails.uov.me/':
+            elif url in ('https://mails.uov.me/','https://mails.uov.me/docs'):
                 route.fulfill(path=dist/'index.html')
             else: route.abort()
         page.route("**/*",intercept)
         page.goto("https://mails.uov.me/")
         page.locator('.dashboard').wait_for(timeout=5000)
-        for tab in ["dashboard","inboxes","clients","drafts","logs","settings","guide"]:
+        for tab in ["dashboard","inboxes","clients","api","drafts","logs","settings","guide"]:
             page.evaluate("(tab)=>location.hash=tab",tab)
             page.wait_for_timeout(160)
             assert page.evaluate("document.documentElement.scrollWidth")<=width, (width,tab)
+            if tab=="api":
+                page.get_by_role("button",name="新建密钥").click()
+                page.get_by_placeholder("例如 小米手机").fill("移动端")
+                assert not page.get_by_label("读取验证码",exact=True).is_checked()
+                assert not page.get_by_label("删除邮箱",exact=True).is_checked()
+                page.get_by_label("读取验证码",exact=True).check()
+                page.get_by_role("button",name="生成密钥").click()
+                page.get_by_text("请保存 API 密钥").wait_for()
+                assert posts[-1]["permissions"]==["create","code"] and not posts[-1]["ai"]
+                page.get_by_role("button",name="已保存").click()
+                assert "cma_" not in page.locator("body").inner_text()
             if tab=="inboxes":
                 assert page.get_by_role('button',name='删除',exact=True).last.is_disabled()
                 assert page.locator(".search-box").bounding_box()["width"]>=200
@@ -100,6 +114,11 @@ with sync_playwright() as p:
                 assert posts[-1]==dict(id="demo",action="send")
             if os.environ.get("MCP_TEST_SCREEN") and tab=="dashboard":
                 page.screenshot(path=str(Path(os.environ['MCP_TEST_SCREEN'])/('console-'+str(width)+'.png')))
+        page.goto("https://mails.uov.me/docs")
+        page.get_by_text("REST API 使用指南").wait_for()
+        page.get_by_role("button",name="Python").click()
+        assert "import os, requests" in page.locator("body").inner_text()
+        assert page.evaluate("document.documentElement.scrollWidth")<=width
         assert not errors, errors
         page.close()
         print('PASS console',width)
