@@ -80,3 +80,15 @@
 1. **域名管理**。在获授权的主域名下创建子域名，支持「仅域名」「仅邮箱」「域名与邮箱」三种用途。写入前预览 DNS 变更，检查记录冲突、保留名称和 Cloudflare 配额。
 2. **邮箱联动**。让 Cloud Mail 动态加载已启用的邮箱后缀。按需配置并验证收件路由和发信认证，目标是新增 `abc.uov.me` 后无需重新部署即可创建 `admin@abc.uov.me`，同时保留原有邮箱和收发配置。
 3. **自动化与回收**。通过 MCP 和 REST API 提供域名操作，DNS 写权限独立授权，现有邮箱密钥不自动获得该权限。支持永久或限期使用，回收前检查关联邮箱及 DNS 记录，避免误删或将旧地址重新分配给其他客户端。
+
+## 相关项目
+
+本项目是 **[MCP Suite](https://github.com/noaul/mcp-suite)** 自托管远程 MCP 网关合集的一部分：
+
+- **[weknora-mcp](https://github.com/noaul/weknora-mcp)** — WeKnora 知识库 MCP 网关
+- **[wps-mcp](https://github.com/noaul/wps-mcp)** — 个人 WPS / 金山文档远程 MCP 网关
+- **[cloud-mail-mcp](https://github.com/noaul/cloud-mail-mcp)**（本仓库）— Cloudflare Workers 邮箱 MCP + REST API 网关
+
+## License
+
+[MIT](LICENSE)
