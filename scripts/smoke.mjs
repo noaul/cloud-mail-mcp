@@ -35,7 +35,7 @@ export async function smoke(query){
     const initialize=()=>call('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'release-check',version:'1'}})
     for(let i=0;i<8;i++){
       const info=(await initialize()).serverInfo
-      if(info.name==='mail-hub' && info.title==='Mail Hub MCP')break
+      if(info.name==='mail-hub' && info.title==='Mail Hub MCP' && info.version==='1.2.0')break
       assert(i<7,'Mail Hub MCP version not ready')
       await pause(2500)
     }
@@ -49,11 +49,15 @@ export async function smoke(query){
       assert(i<5,'Expected new mailbox filters, prefix rules and direct sending')
       await pause(2500)
     }
-    console.log('PASS live prefix, filter and direct-send schemas')
+    for (const name of ['email_compose','email_draft']){
+      const fields=(await call('tools/list')).tools.find(t=>t.name===name)?.inputSchema.properties
+      assert(fields?.html && fields?.heading && fields?.bodyFontSize && fields?.headingFontSize,'Missing formatted mail schema')
+    }
+    console.log('PASS live prefix, filter, direct-send and formatted mail schemas')
     const invoke=async (name,args={})=>JSON.parse((await call('tools/call',{name,arguments:args})).content[0].text)
     assert((await invoke('domain_list')).length>0,'No service domains')
     assert((await invoke('inbox_list')).length===0,'Address isolation failure')
-    console.log('PASS live initialization, 11 tools, Cloud Mail binding, zero-mailbox policy')
+    console.log('PASS live initialization, 11 tools, Mail Hub binding, zero-mailbox policy')
     await restSmoke(query,key)
     // The short-lived probe can enumerate the explicitly scoped connectors.
     // Never write addresses, account names, message data, or errors from upstream to CI.

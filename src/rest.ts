@@ -1,6 +1,7 @@
 import { z } from 'zod/v3'
 import { authenticate, reserveCreate, type ApiKey } from './keys'
 import { runMail } from './mail'
+import { bodyFields } from './mail-body'
 import { codeFilters, recentCode } from './codes'
 import { ensure, origin, Problem, Store } from './store'
 
@@ -13,7 +14,7 @@ const listFilters=z.object({
 }).strict()
 const send=z.object({
   accountId:z.number().int().positive().safe(),to:z.array(z.string().email()).min(1).max(50),
-  subject:z.string().min(1).max(500),text:z.string().min(1).max(200000)
+  subject:z.string().min(1).max(500),...bodyFields
 }).strict()
 
 async function jsonBody(req:Request) {
@@ -65,7 +66,7 @@ export async function rest(req:Request,db:Store) {
     try{return await runMail(ctx,name,args)}
     catch(e){
       if(e instanceof Problem)throw e
-      if(e instanceof Error && /^(参数无效|字段格式无效|域名不可用|指定完整前缀|固定开头|连续部分|请提供正文|确认地址不匹配)/.test(e.message))
+      if(e instanceof Error && /^(HTML |不支持此 HTML|邮件链接|链接不能|排版后|参数无效|字段格式无效|域名不可用|指定完整前缀|固定开头|连续部分|请提供正文|确认地址不匹配)/.test(e.message))
         throw new Problem(e.message)
       throw new Problem('邮箱操作未完成，请核对地址、邮件 ID 或原邮箱限制',422)
     }

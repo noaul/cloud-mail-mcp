@@ -2,11 +2,12 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod/v3";
 import { generatePrefix, modes, type PrefixMode } from "./prefix";
 import { recognize } from "./codes";
+import { bodyFields, mailBody } from "./mail-body";
 
 type Args = Record<string, unknown>;
 type Account = { id: number; email: string; name: string };
 type Letter = {
-  accountId: number; to: string[]; subject: string; text: string;
+  accountId: number; to: string[]; subject: string; text: string; html?: string;
   replyToId?: number; attachments?: { name: string; base64: string }[];
 };
 export type MailContext = {
@@ -41,7 +42,7 @@ function validBase64(s: string) {
 }
 const compose = z.object({
   accountId: id, to: z.array(address).min(1).max(50),
-  subject: line(500), text: z.string().max(200000),
+  subject: line(500), ...bodyFields,
   replyToId: id.optional(), forwardId: id.optional(),
   attachments: z.array(z.object({
     name: line(255).regex(/^(?!\.+$)[^/\\:;"<>|?*\u202a-\u202e\u2066-\u2069]+$/),
@@ -75,26 +76,28 @@ function summary(row: Args) {
 }
 
 async function save(ctx: MailContext, input: z.infer<typeof compose>, submit: boolean) {
-  const { forwardId, ...letter } = input;
-  if (forwardId && letter.replyToId) throw new Error("回复和转发不能同时指定");
-  if (letter.attachments?.length) {
+  const { forwardId, accountId, to, subject, replyToId, attachments } = input;
+  let quote = "";
+  if (forwardId && replyToId) throw new Error("回复和转发不能同时指定");
+  if (attachments?.length) {
     requirePermission(ctx, "attachment");
-    if (letter.attachments.reduce((n, a) => n + a.base64.length, 0) > 7000000)
+    if (attachments.reduce((n, a) => n + a.base64.length, 0) > 7000000)
       throw new Error("附件总大小超限");
   }
-  const emailId = forwardId ?? letter.replyToId;
+  const emailId = forwardId ?? replyToId;
   if (emailId) {
     requirePermission(ctx, "read");
-    const original = await ctx.call("read", { accountId: letter.accountId, emailId });
+    const original = await ctx.call("read", { accountId, emailId });
     if (original?.id !== emailId) throw new Error("找不到原邮件");
     if (forwardId) {
-      letter.text += "\n\n----- 转发邮件 -----\n" + mask(original.subject) + "\n" + mask(original.text);
+      quote = "\n\n----- 转发邮件 -----\n" + mask(original.subject) + "\n" + mask(original.text);
     }
   }
-  if (letter.text.length > 200000 || (!letter.text.trim() && !letter.attachments?.length))
+  const body = mailBody(input, quote);
+  if (body.text.length > 200000 || (!body.text.trim() && (body.html || !attachments?.length)))
     throw new Error("请提供正文或附件，正文最多 200000 字符");
   if (submit) await ctx.quota("send");
-  return receipt(await ctx.draft(letter, submit));
+  return receipt(await ctx.draft({accountId, to, subject, ...body, ...(replyToId ? {replyToId} : {}), ...(attachments ? {attachments} : {})}, submit));
 }
 
 // A storage adapter may return the full saved record, including file contents.
@@ -243,7 +246,7 @@ const tools = {
     await ctx.call("organize", args);
     return {...args, ok: true};
   }),
-  email_compose: define("立即发送、回复或转发邮件，仅在用户明确要求发送时调用。结果为 unknown 时请核对已发送记录，勿自动重试。", "send",
+  email_compose: define("立即发送、回复或转发邮件，仅在用户明确要求发送时调用。可传 text、html 或用 heading 和字号排版。结果为 unknown 时请核对已发送记录，勿自动重试。", "send",
     compose.shape, (ctx, args) => save(ctx, args, true)),
   email_draft: define("create 保存草稿，list 列出，status/submit/cancel 按 id 查询、立即发送或取消。仅在用户明确要求时发送", "send", {
     ...compose.partial().shape, id: draftId.optional(),

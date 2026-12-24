@@ -211,3 +211,27 @@ test("inbox filters never include unauthorized accounts or partial suffixes",asy
     {id:1,email:del.confirmEmail,name:"One",primary:false,unread:1,group:"work",source:"a"}
   ]);
 });
+
+test("rich text renders safe sizes, plain alternatives and quoted forwards", async () => {
+  const {run,events} = fixture();
+  await run("email_draft", {...letter, heading:"A < B", text:"Hi & Team\n<raw>", bodyFontSize:18, headingFontSize:24});
+  await run("email_compose", {...letter, text:undefined, html:'<h1>Agenda</h1><p style="font-size:18px">Hi <strong>team</strong></p><ul><li>One</li></ul><a href="https://example.org/">Open</a>', forwardId:42});
+  const [first,second] = events.filter(e=>e[0]==="draft").map(e=>e[1] as {text:string;html:string});
+  assert.match(first.html,/font-size:24px.*A &lt; B/);
+  assert.match(first.html,/font-size:18px.*Hi &amp; Team<br>&lt;raw&gt;/);
+  assert.equal(first.text,"A < B\n\nHi & Team\n<raw>");
+  assert.match(second.text,/Agenda[\s\S]*Hi team[\s\S]*https:\/\/example.org\//);
+  assert.match(second.html,/<strong>team<\/strong>/);
+  assert.match(second.html,/转发邮件/);
+  assert.doesNotMatch(second.html,/123456|A4B7DE/);
+});
+
+test("unsafe, empty and oversized formatting is rejected before quota or writes", async () => {
+  const {run,events}=fixture();
+  for(const html of ['<script>alert(1)</script>', '<p onclick="x">x</p>', '<img src="x">', '<a href="jav&#97;script:x">x</a>', '<svg onload="x"></svg>', '<p style="color:red;background:url(a)">x</p>', '<p> </p>', '<div>'.repeat(50)+'x']) {
+    await assert.rejects(run("email_compose",{...letter,html}));
+  }
+  for (const extra of [{bodyFontSize:4},{headingFontSize:99},{bodyFontSize:18.5},{text:undefined}])
+    await assert.rejects(run("email_compose",{...letter,...extra}));
+  assert(!events.some(e=>e[0]==="draft"||e[0]==="quota"));
+});

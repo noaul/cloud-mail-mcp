@@ -37,7 +37,7 @@ function goAdminLogin() {
 async function handleTokenLogin() {
   const token = tokenInput.value.trim()
   if (!token) {
-    errorMsg.value = '请粘贴 Cloud-Mail 登录令牌'
+    errorMsg.value = '请粘贴自建邮箱登录令牌'
     return
   }
   errorMsg.value = ''
@@ -115,7 +115,7 @@ async function handleTokenLogin() {
         @submit.prevent="handleTokenLogin"
       >
         <div class="field">
-          <label class="field-label" for="cloud-mail-token">Cloud-Mail 登录令牌</label>
+          <label class="field-label" for="cloud-mail-token">自建邮箱登录令牌</label>
           <textarea
             id="cloud-mail-token"
             v-model="tokenInput"
@@ -123,7 +123,7 @@ async function handleTokenLogin() {
             rows="3"
             autocomplete="off"
             spellcheck="false"
-            placeholder="粘贴主账号对应的 Cloud-Mail 登录令牌..."
+            placeholder="粘贴自建邮箱主账号的登录令牌"
           />
         </div>
 

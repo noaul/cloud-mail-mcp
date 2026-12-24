@@ -2,7 +2,11 @@
 
 [中文管理台](https://mails.uov.me/) · [健康检查](https://mails.uov.me/health) · [原邮箱](https://mail.uov.me/)
 
-这个独立的 Cloudflare Worker 为 Cloud Mail 和两台 DaMail 提供统一的 Streamable HTTP 接口。地址为 `https://mails.uov.me/mcp`。浏览器直接打开接口可能收到 401，请在管理台或支持 MCP 的客户端中使用。
+这个独立的 Cloudflare Worker 为自建邮箱和两台 DaMail 提供统一的 Streamable HTTP 接口。地址为 `https://mails.uov.me/mcp`。浏览器直接打开接口可能收到 401，请在管理台或支持 MCP 的客户端中使用。
+
+![Mail Hub MCP 浅色管理台](docs/mail-hub-light.png)
+
+[深色管理台](docs/mail-hub-dark.png) · [邮箱管理](https://mails.uov.me/#/inboxes) · [客户端授权](https://mails.uov.me/#/clients)
 
 ## 首次使用
 
@@ -14,7 +18,7 @@
 
 ## 第三方邮箱
 
-在[客户端授权](https://mails.uov.me/#/clients)中选择 MCP 客户端，统一管理自建邮箱与第三方外部账号权限（支持分开授予读取、附件、整理和草稿权限），在[第三方邮箱](https://mails.uov.me/#/external)查看各站点账号与未读状态。原有客户端默认没有第三方权限，Cloud Mail 的「全部自建邮箱」和 REST API 密钥均不包含外部账号。旧客户端可保留原连接名称、地址和令牌。
+在[客户端授权](https://mails.uov.me/#/clients)中选择 MCP 客户端，统一管理自建邮箱与第三方外部账号权限（支持分开授予读取、附件、整理和草稿权限），在[第三方邮箱](https://mails.uov.me/#/external)查看各站点账号与未读状态。原有客户端默认没有第三方权限，「全部自建邮箱」和 REST API 密钥均不包含外部账号。旧客户端可保留原连接名称、地址和令牌。
 
 - 先用 `external_inbox_list` 查看获授权的账号。国内与海外账号分别使用 `cn:` 和 `global:` 前缀。用 `external_email_search` 搜索，`external_email_read` 读取，`external_email_attachment` 获取附件。
 - `external_email_organize` 支持已读和星标操作。`external_email_draft` 可起草、回复、转发或提交网页审批，`external_email_status` 查询状态。第三方工具不能直接发信或删除邮件。
@@ -22,10 +26,9 @@
 
 ## 客户端
 
-- Gemini 账号有 Custom apps 入口时，在 Connected Apps 中添加 URL。使用相同账号的手机端可按产品支持情况调用。
-- Codex CLI 可执行 `codex mcp add mail-hub --url https://mails.uov.me/mcp`，再执行 `codex mcp login mail-hub`。云端任务与本地配置相互独立。
-- ChatGPT 需要允许添加自定义 MCP 的工作区。请在插件设置中使用 OAuth。
-- 安卓手机可用支持自定义请求头的 MCP 客户端，例如 RikkaHub。传输选 Streamable HTTP，设置 Authorization 请求头为 Bearer 加空格和令牌。具体界面随客户端变化。
+- **OAuth 2.1 免填密钥直连（推荐）**：内置 RFC 9728 / RFC 8414 元数据发现、动态客户端注册（DCR）与 PKCE S256。在 **ChatGPT 网页版**（开发者模式 / 自定义连接器）、**Claude**、**Gemini 网页版**（Connected Apps）中直接填写 `https://mails.uov.me/mcp` 并选择 OAuth，无需预填 Client ID 或 Client Secret，在弹出的网关授权页用主账号确认即可。
+- **Codex CLI**：执行 `codex mcp add mail-hub --url https://mails.uov.me/mcp`，再执行 `codex mcp login mail-hub` 即可完成 OAuth 登录。云端任务与本地配置相互独立。
+- **Bearer 令牌（桌面与移动端）**：在「客户端授权」新建独立令牌。安卓手机可用支持自定义请求头的 MCP 客户端（如 RikkaHub），传输选 Streamable HTTP，请求头填 `Authorization: Bearer <令牌>`。
 
 ## 分组、筛选和前缀
 
@@ -34,6 +37,29 @@
 - [设置](https://mails.uov.me/#settings) 可保存管理台和 MCP 共用的默认偏好。创建时可临时修改、预览和换一个，也可手动输入。前缀总长 2–64 位，包含固定开头。开头可指定英文字母和数字，统一小写。连续数字最多 10 位，连续字母最多 26 位，均不循环。
 - `inbox_create` 可传 `{"pattern":"repeatDigits","startsWith":"vip","length":5}` 生成类似 `vip88` 的前缀，也可传 `{"prefix":"xy"}` 精确指定，二者互斥。传空字符串可取消默认开头。可用规则为 `mixed`、`letters`、`digits`、`repeatLetters`、`repeatDigits`、`sequenceLetters`、`sequenceDigits`、`reverseLetters`、`reverseDigits`。生成后仍需通过原邮箱的可用性校验。
 - `inbox_list` 支持 `domain`、`group`、`source`，从已授权列表返回值中选用来源 ID。历史客户端统一显示为 `legacy`。例如 `{"domain":"uov.me","group":"手动创建"}`。
+
+## 自建邮箱排版
+
+`email_draft` 的 `create`、`email_compose` 和 REST 的 `POST /api/v1/messages/send` 共用正文字段。只传 `text` 时沿用纯文本。想预览效果，可先创建以下草稿，随后在「草稿与发件」查看 HTML 与纯文本两个版本。
+
+```json
+{
+  "action": "create",
+  "accountId": 1,
+  "to": ["reader@example.org"],
+  "subject": "项目周报",
+  "heading": "本周进展",
+  "bodyFontSize": 18,
+  "headingFontSize": 24,
+  "html": "<p>本周完成了<strong>接口联调</strong>。</p><ul><li>完成移动端验证</li><li>下周整理文档</li></ul>"
+}
+```
+
+- `subject` 是邮件主题。`heading` 在正文上方增加标题，也可直接在 HTML 中写 `h1` 到 `h6`。字号单位为 px，正文允许 12–32，标题允许 14–48，启用排版后默认分别为 18 和 24。只需设置字号时直接传 `text` 和字号即可。
+- `html` 传正文片段，支持段落、列表、引用、表格、强调、HTTPS 链接等。行内样式支持字号、字重、斜体、对齐、下划线、行高及十六进制前景和背景色。禁止脚本、图片、事件属性、外部样式及未经允许的属性。邮件客户端可能调整实际显示。
+- 仅提供 HTML 时自动生成纯文本，另传 `text` 可指定备用版本。转发原信使用转义后的文本。请勿在标题或正文填写登录密码等凭据。
+- `email_compose` 和 REST 接口不传 `action`，调用后立即投递。只在明确要求发送时使用。第三方邮箱的草稿与审批由 DaMail 处理，使用单独的工具和权限。
+- 管理台中的「自建邮箱」可按多域名同前缀、前缀加序号或随机后缀创建地址。筛选并多选后可复制、分组、改名，开启删除权限后可批量删除非主地址。
 
 ## 工具和权限
 
@@ -86,16 +112,17 @@
 在现有 Mail Hub MCP 管理台内增加自用的域名管理模块，复用 Cloudflare Workers 和 D1，沿用现有 SMTP 发信服务，无需新增 VPS。借鉴 [WR.DO](https://github.com/oiov/wr.do) 的多域名 DNS 与邮箱管理界面，以及 [LinuxDoSpace](https://github.com/MoYeRanqianzhi/LinuxDoSpace) 的子域名归属、配额和审计机制。两个参考项目均无需单独部署。
 
 1. **域名管理**。在获授权的主域名下创建子域名，支持「仅域名」「仅邮箱」「域名与邮箱」三种用途。写入前预览 DNS 变更，检查记录冲突、保留名称和 Cloudflare 配额。
-2. **邮箱联动**。让 Cloud Mail 动态加载已启用的邮箱后缀。按需配置并验证收件路由和发信认证，目标是新增 `abc.uov.me` 后无需重新部署即可创建 `admin@abc.uov.me`，同时保留原有邮箱和收发配置。
+2. **邮箱联动**。让自建邮箱服务动态加载已启用的邮箱后缀。按需配置并验证收件路由和发信认证，目标是新增 `abc.uov.me` 后无需重新部署即可创建 `admin@abc.uov.me`，同时保留原有邮箱和收发配置。
 3. **自动化与回收**。通过 MCP 和 REST API 提供域名操作，DNS 写权限独立授权，现有邮箱密钥不自动获得该权限。支持永久或限期使用，回收前检查关联邮箱及 DNS 记录，避免误删或将旧地址重新分配给其他客户端。
 
 ## 相关项目
 
-本项目是 **[MCP Suite](https://github.com/noaul/mcp-suite)** 自托管远程 MCP 网关合集的一部分：
+本项目是 **[MCP Suite](https://github.com/noaul/mcp-suite)** 自托管远程 MCP 网关合集的一部分（统一 DaMail 风格控制台与 OAuth 2.1 免填密钥直连）：
 
-- **[weknora-mcp](https://github.com/noaul/weknora-mcp)** — WeKnora 知识库 MCP 网关
-- **[wps-mcp](https://github.com/noaul/wps-mcp)** — 个人 WPS / 金山文档远程 MCP 网关
-- **[cloud-mail-mcp](https://github.com/noaul/cloud-mail-mcp)**（本仓库）— Cloudflare Workers 邮箱 MCP + REST API 网关
+- **[Mail Hub MCP](https://github.com/noaul/cloud-mail-mcp)**（本仓库）— Cloudflare Workers 自建邮箱 + 国内外第三方邮箱（双 DaMail）统一 MCP 与 REST API 网关
+- **[weknora-mcp](https://github.com/noaul/weknora-mcp)** — 腾讯 WeKnora 知识库远程 OAuth 2.1 与细粒度权限网关
+- **[wps-mcp](https://github.com/noaul/wps-mcp)** — 个人 WPS / 金山文档云盘远程 OAuth 2.1 与独立读写目录网关
+- **[imgbed-mcp](https://github.com/noaul/imgbed-mcp)** — CloudFlare-ImgBed 图床远程 OAuth 2.1（Cloudflare Workers / 自托管）网关
 
 ## License
 

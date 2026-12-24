@@ -1,16 +1,16 @@
 """Run after npm run build. Local fixtures only, no network requests."""
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-import os, re
+import os, re, time
 root=Path(__file__).resolve().parent.parent
 dist=root/"web"/"dist"
 state={"endpoint":"https://mails.uov.me/mcp","settings":{"enabled":True,"allowDelete":False,"defaultDomain":"example.org","createLimit":20,"sendLimit":30,"randomLength":10},"domains":["example.net","example.org"],"accounts":[{"id":1,"name":"主账号","email":"root@example.org","primary":True,"managed":False,"unread":1,"group":""},{"id":2,"name":"测试","email":"example@example.org","primary":False,"managed":True,"unread":5,"group":"归档"}],"clients":[],"drafts":[],"logs":[],"stats":{"calls":0,"created":1,"sent":0}}
-state['clients']=[dict(id='desktop',name='Codex',kind='token',permissions=['read'],mode='all',accounts=[],created=1234)]
+state['clients']=[dict(id='desktop',name='Codex',kind='token',permissions=['read'],mode='all',accounts=[],created=int(time.time()*1000)-300000)]
 state["accounts"][0].update(source="primary",sourceName="主账号",callers=[])
 state["accounts"][1].update(source="desktop",sourceName="Codex",callers=[{"id":"phone","name":"手机"}])
 state["accounts"].append(dict(id=3,name="个人",email="manual@example.net",primary=False,managed=False,
     unread=0,group="手动创建",source="manual",sourceName="原邮箱手动创建",callers=[{"id":"desktop","name":"Codex"}]))
-state["drafts"]=[dict(id="demo",accountId=2,to=["sample@example.org"],subject="草稿",text="local",created=1234,status="draft")]
+state["drafts"]=[dict(id="demo",accountId=2,to=["sample@example.org"],subject="本周项目安排",text="计划　本周安排",html='<div style="font-size:18px"><h1 style="font-size:24px">计划</h1><p>本周安排</p></div>',created=int(time.time()*1000)-300000,status="draft")]
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.environ.get('MCP_TEST_BROWSER'))
     for width in (390,1366):
@@ -55,6 +55,7 @@ with sync_playwright() as p:
                 route.fulfill(path=dist/'index.html')
             else: route.abort()
         page.route("**/*",intercept)
+        page.emulate_media(color_scheme=os.environ.get("MCP_SCREEN_THEME","light"))
         page.goto("https://mails.uov.me/")
         page.locator('.dashboard').wait_for(timeout=5000)
         for group_title in ("邮箱管理","授权与接入","系统"):
@@ -170,6 +171,11 @@ with sync_playwright() as p:
                 assert posts[-1]["randomLength"]==2 and posts[-1]["pattern"]=="repeatLetters"
                 assert posts[-1]["allowDelete"] is False
             if tab=="drafts":
+                preview=page.frame_locator("iframe.mail-preview")
+                preview.locator("h1").wait_for()
+                assert preview.locator("h1").evaluate("e=>getComputedStyle(e).fontSize")=="24px"
+                assert preview.locator("p").evaluate("e=>getComputedStyle(e).fontSize")=="18px"
+                assert page.locator("iframe.mail-preview").get_attribute("sandbox")==""
                 assert "审批" not in page.locator("body").inner_text()
                 page.get_by_role("button",name="发送草稿",exact=True).click()
                 page.get_by_role("button",name="立即发送",exact=True).click()

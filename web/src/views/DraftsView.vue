@@ -310,7 +310,12 @@ async function submitDraftAction() {
 
         <div class="detail-body-section">
           <div class="body-section-label">邮件完整正文</div>
-          <div class="mail-body-box">{{ activeDraft.text || '（正文为空）' }}</div>
+          <template v-if="activeDraft.html">
+            <iframe class="mail-preview" sandbox="" referrerpolicy="no-referrer" title="邮件排版预览"
+              :srcdoc="`<!doctype html><meta charset=utf-8><meta http-equiv='Content-Security-Policy' content=&quot;default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'&quot;><style>body{margin:20px;color:#1f2937}a{pointer-events:none}table{border-collapse:collapse}pre{white-space:pre-wrap}</style>${activeDraft.html}`" />
+            <details><summary>纯文本版本</summary><div class="mail-body-box">{{ activeDraft.text }}</div></details>
+          </template>
+          <div v-else class="mail-body-box">{{ activeDraft.text || '（正文为空）' }}</div>
         </div>
       </div>
     </div>
@@ -532,6 +537,15 @@ async function submitDraftAction() {
   color: var(--text-muted);
 }
 
+.mail-preview {
+  width: 100%;
+  height: clamp(260px, 42vh, 560px);
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin-bottom: 10px;
+  pointer-events: auto;
+}
 .mail-body-box {
   padding: 16px;
   border-radius: 9px;

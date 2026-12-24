@@ -36,6 +36,7 @@ const mf=new Miniflare(convertV4MiniflareOptions({workers:[
       if(action==="read"&&args.accountId===6&&args.emailId===42)return item
       if(action==="list")return []
       if(action==="send"){
+        if(['saved','REST rich'].includes(args.subject) && (!args.text || !args.html?.includes('font-size:18px') || !args.html.includes('font-size:24px')))throw Error('Lost formatted body')
         if(deliveries.has(args.subject))throw Error("duplicate send")
         deliveries.add(args.subject)
         if(args.subject==="timeout")throw Error("timeout")
@@ -147,11 +148,12 @@ try{
   assert.deepEqual(snapshot.drafts[0].attachments,[{name:'hello.txt'}])
   assert.equal((await call('/api/decision',{action:'approve',id:draft.id})).status,404)
   assert.equal((await ok('email_status',{id:draft.id})).status,'sent')
-  const saved=await ok('email_draft',{...msg,subject:'saved'})
+  const saved=await ok('email_draft',{...msg,subject:'saved',heading:'Agenda',bodyFontSize:18,headingFontSize:24})
   assert.equal(saved.status,'draft')
   const send=()=>call('/api/drafts',{action:'send',id:saved.id})
   const results=await Promise.all([send(),send()])
   assert.deepEqual(results.map(x=>x.status).sort(),[200,409])
+  assert.equal((await ok('email_status',{id:saved.id})).status,'sent')
   const old=await ok('email_draft',{...msg,subject:'legacy'})
   await db.prepare("UPDATE drafts SET status='pending' WHERE id=?").bind(old.id).run()
   await migrate()

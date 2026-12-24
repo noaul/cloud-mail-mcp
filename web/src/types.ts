@@ -60,6 +60,7 @@ export interface Draft {
   to: string[]
   subject: string
   text: string
+  html?: string
   status: DraftStatus
   created: number
   attachments?: DraftAttachment[]

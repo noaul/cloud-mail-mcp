@@ -281,7 +281,7 @@ const draftCount = computed(() =>
         <div class="brand-identity" role="button" tabindex="0" @click="navigate('dashboard')">
           <BrandMark :size="32" />
           <div class="truncate">
-            <div class="brand-title">Mail Hub</div>
+            <div class="brand-title">Mail Hub MCP</div>
             <div class="brand-sub mono">mails.uov.me</div>
           </div>
         </div>
