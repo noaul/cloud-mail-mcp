@@ -323,6 +323,7 @@ async function confirmRevoke() {
                       ? 'badge-success'
                       : 'badge-accent'
                 "
+                :title="ACCESS_MODE_META[client.mode]?.desc"
               >
                 {{ ACCESS_MODE_META[client.mode]?.short || client.mode }}
               </span>
@@ -477,7 +478,7 @@ async function confirmRevoke() {
         </div>
 
         <div class="field">
-          <label class="field-label">邮箱访问范围</label>
+          <label class="field-label">邮箱访问范围（仅原 Cloud Mail）</label>
           <div class="mode-list">
             <label
               v-for="modeKey in (['managed', 'selected', 'all'] as AccessMode[])"

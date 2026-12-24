@@ -106,12 +106,68 @@ export interface AppState {
 export type NavTab =
   | 'dashboard'
   | 'inboxes'
+  | 'external'
   | 'clients'
   | 'api'
   | 'drafts'
   | 'logs'
   | 'settings'
   | 'guide'
+
+export type ExternalPermission = 'read' | 'attachment' | 'manage' | 'draft'
+
+export interface ExternalAccount {
+  id: string
+  email: string
+  name: string
+  unread: number
+}
+
+export interface ExternalGrant {
+  clientId: string
+  accounts: string[]
+  permissions: string[]
+}
+
+export interface ExternalListResponse {
+  ok?: boolean
+  configured: boolean
+  accounts: ExternalAccount[]
+  grants: ExternalGrant[]
+  errors: string[]
+}
+
+export interface ExternalPermissionMeta {
+  key: ExternalPermission
+  label: string
+  desc: string
+}
+
+export const EXTERNAL_PERMISSION_LIST: ExternalPermissionMeta[] = [
+  {
+    key: 'read',
+    label: '读取邮件',
+    desc: '列出已授权外部账号的邮件、检索并读取正文'
+  },
+  {
+    key: 'attachment',
+    label: '附件访问',
+    desc: '读取外部邮件附件或在草稿中附带附件'
+  },
+  {
+    key: 'manage',
+    label: '已读 / 星标',
+    desc: '标记外部邮件已读、未读或加星标'
+  },
+  {
+    key: 'draft',
+    label: '草稿与提交审批',
+    desc: '创建外部邮件草稿并提交发件审批（不可直接发送）'
+  }
+]
+
+export const EXTERNAL_PERMISSION_MAP: Record<string, ExternalPermissionMeta> =
+  Object.fromEntries(EXTERNAL_PERMISSION_LIST.map((item) => [item.key, item]))
 
 export interface PermissionMeta {
   key: Permission
@@ -173,9 +229,9 @@ export const ACCESS_MODE_META: Record<
     desc: '可访问勾选的邮箱和该客户端新建的地址。'
   },
   all: {
-    label: '全部邮箱',
-    short: '全部邮箱',
-    desc: '可访问当前账户下所有邮箱（包含主账号），请谨慎授予'
+    label: '全部邮箱（仅原 Cloud Mail）',
+    short: '全部原 Cloud Mail',
+    desc: '仅可访问原 Cloud Mail 账户下所有邮箱（包含主账号），不含第三方邮箱；第三方邮箱需在「第三方邮箱」页单独授权，请谨慎授予。'
   }
 }
 

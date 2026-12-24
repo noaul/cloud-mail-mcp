@@ -21,8 +21,8 @@ export async function consent(req:Request,db:Store,oauth:OAuthHelpers){
     prompt.headers.set('Content-Type','text/html; charset=utf-8')
     prompt.headers.set('Content-Security-Policy',"default-src 'none'; style-src 'nonce-"+nonce+"'; frame-ancestors 'none'; base-uri 'none'")
     const html=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>授权 Cloud Mail MCP</title><style nonce="${nonce}">body{max-width:460px;margin:6vh auto;padding:24px;font:16px/1.6 system-ui;color:#1d3157;overflow-wrap:anywhere}label{display:block;margin:10px 0}button{font:inherit;color:#fff;background:#245ce4;padding:10px 22px;border:0;border-radius:10px;cursor:pointer}button+button{background:#edf2ff;color:#1d3157}</style>
-    <strong>Cloud Mail MCP</strong><h1>允许 ${escape(info.clientName)} 访问邮件？</h1>
+    <title>授权 Mail Hub MCP</title><style nonce="${nonce}">body{max-width:460px;margin:6vh auto;padding:24px;font:16px/1.6 system-ui;color:#1d3157;overflow-wrap:anywhere}label{display:block;margin:10px 0}button{font:inherit;color:#fff;background:#245ce4;padding:10px 22px;border:0;border-radius:10px;cursor:pointer}button+button{background:#edf2ff;color:#1d3157}</style>
+    <strong>Mail Hub MCP</strong><h1>允许 ${escape(info.clientName)} 访问邮件？</h1>
     <p>客户端名称由申请方提供。请确认回调主机 <b>${escape(info.redirectHost)}</b> 属于你正在连接的应用。</p>
     <p>${escape(info.redirectUri)}</p>${info.redirectIsLoopback?'<p>仅当你刚刚在本机启动登录时才允许本地回调。</p>':''}
     <p>授权范围限定为 MCP 新建地址，主邮箱和其他历史地址默认不可见。可在管理台调整权限或撤销。协议范围 ${escape(request.scope.join(', '))}</p>

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID, createHash } from 'node:crypto'
 import { setTimeout as pause } from 'node:timers/promises'
 
-// Exercises authentication and RPC only. No mailboxes are authorized or modified.
+// Short-lived read-only probes. Never print mailbox data or change messages.
 export async function smoke(query){
   const endpoint='https://mails.uov.me/mcp'
   const id=randomUUID(),key='cm_'+randomBytes(32).toString('hex')
@@ -27,7 +27,14 @@ export async function smoke(query){
       await pause(3000)
     }
     assert(ready,'Health probe failed')
-    await call('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'release-check',version:'1'}})
+    const initialize=()=>call('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'release-check',version:'1'}})
+    for(let i=0;i<8;i++){
+      const info=(await initialize()).serverInfo
+      if(info.name==='mail-hub' && info.title==='Mail Hub MCP')break
+      assert(i<7,'Mail Hub MCP version not ready')
+      await pause(2500)
+    }
+    console.log('PASS Mail Hub MCP server name')
     for(let i=0;i<6;i++){
       const tools=(await call('tools/list')).tools
       const create=tools.find(t=>t.name==='inbox_create')?.inputSchema.properties
@@ -38,13 +45,53 @@ export async function smoke(query){
       await pause(2500)
     }
     console.log('PASS live prefix, filter and direct-send schemas')
-    const invoke=async name=>JSON.parse((await call('tools/call',{name,arguments:{}})).content[0].text)
+    const invoke=async (name,args={})=>JSON.parse((await call('tools/call',{name,arguments:args})).content[0].text)
     assert((await invoke('domain_list')).length>0,'No service domains')
     assert((await invoke('inbox_list')).length===0,'Address isolation failure')
     console.log('PASS live initialization, 11 tools, Cloud Mail binding, zero-mailbox policy')
     await restSmoke(query,key)
+    // The short-lived probe can enumerate the explicitly scoped connectors.
+    // Never write addresses, account names, message data, or errors from upstream to CI.
+    const accounts=[]
+    for(const [region,host] of [['cn','damail.uov.me'],['global','dmails.uov.me']]){
+      const secret=process.env['DAMAIL_'+region.toUpperCase()+'_KEY']
+      if(!secret)continue
+      const response=await fetch('https://'+host+'/api/v1/accounts',{
+        redirect:'error',headers:{Authorization:'Bearer '+secret},signal:AbortSignal.timeout(20000)})
+      assert(response.ok,'DaMail account preflight failed: '+region)
+      const list=await response.json()
+      assert(Array.isArray(list)&&list.length>0&&list.every(a=>Number.isSafeInteger(a.id)&&a.id>0))
+      for(const account of list)accounts.push(region+':'+account.id)
+    }
+    if(accounts.length){
+      await query('INSERT INTO external_grants VALUES(?,?,?,?)',[id,JSON.stringify(accounts),'["read"]',Date.now()])
+      let ready=false
+      for(let attempt=0;attempt<6;attempt++){
+        const tools=(await call('tools/list')).tools.filter(t=>t.name.startsWith('external_'))
+        if(tools.length){
+          assert.deepEqual(tools.map(t=>t.name).sort(),['external_email_read','external_email_search','external_inbox_list'])
+          const list=await invoke('external_inbox_list')
+          if(!list.errors.length&&list.accounts.length===accounts.length){
+            assert(list.accounts.every(a=>accounts.includes(a.id)))
+            ready=true
+            break
+          }
+        }
+        await pause(2500)
+      }
+      assert(ready,'DaMail gateway verification failed')
+      for(const accountId of accounts){
+        const result=await invoke('external_email_search',{accountId,query:randomUUID(),limit:1})
+        assert(Array.isArray(result.items)&&result.items.every(item=>item.accountId===accountId))
+      }
+      await query('UPDATE external_grants SET accounts=? WHERE client=?',[JSON.stringify(accounts.slice(0,1)),id])
+      const narrowed=await invoke('external_inbox_list')
+      assert(narrowed.accounts.length===1 && narrowed.accounts[0].id===accounts[0])
+      console.log('PASS live DaMail account visibility and read-only tool scopes')
+    }
   }finally{
     await query('DELETE FROM clients WHERE id=? AND hash=?',[id,hash])
+    await query('DELETE FROM external_grants WHERE client=?',[id])
     assert.equal((await request('tools/list')).status,401)
     console.log('PASS probe authorization revoked')
   }

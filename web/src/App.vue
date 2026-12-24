@@ -4,6 +4,7 @@ import {
   AlertCircle,
   BookOpen,
   FileCheck2,
+  Globe,
   Inbox,
   KeyRound,
   Braces,
@@ -23,6 +24,7 @@ import ToastContainer from './components/ToastContainer.vue'
 import LoginView from './views/LoginView.vue'
 import DashboardView from './views/DashboardView.vue'
 import InboxesView from './views/InboxesView.vue'
+import ExternalView from './views/ExternalView.vue'
 import ClientsView from './views/ClientsView.vue'
 import DraftsView from './views/DraftsView.vue'
 import LogsView from './views/LogsView.vue'
@@ -54,6 +56,12 @@ const NAV_ITEMS: NavItemDef[] = [
     label: '邮箱管理',
     desc: '创建托管邮箱、维护名称分组与安全删除',
     icon: Inbox
+  },
+  {
+    id: 'external',
+    label: '第三方邮箱',
+    desc: '查看外部邮箱未读与按 MCP 客户端单独授权',
+    icon: Globe
   },
   {
     id: 'clients',
@@ -237,7 +245,7 @@ const draftCount = computed(() =>
       <BrandMark :size="36" />
       <div class="loading-line">
         <Loader2 :size="16" class="spin" />
-        <span>正在连接 Cloud Mail MCP 控制台...</span>
+        <span>正在连接 Mail Hub MCP 控制台...</span>
       </div>
     </div>
   </div>
@@ -283,7 +291,7 @@ const draftCount = computed(() =>
         <div class="brand-identity">
           <BrandMark :size="30" />
           <div class="truncate">
-            <div class="brand-title">Cloud Mail MCP</div>
+            <div class="brand-title">Mail Hub MCP</div>
             <div class="brand-sub mono">mails.uov.me</div>
           </div>
         </div>
@@ -391,6 +399,12 @@ const draftCount = computed(() =>
           v-else-if="activeTab === 'inboxes'"
           :state="state"
           @refresh="loadState(true)"
+          @unauthorized="handleUnauthorized"
+        />
+        <ExternalView
+          v-else-if="activeTab === 'external'"
+          :state="state"
+          @navigate="navigate"
           @unauthorized="handleUnauthorized"
         />
         <ClientsView

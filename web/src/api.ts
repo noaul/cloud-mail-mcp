@@ -1,4 +1,9 @@
-import type { AccessMode, AppState, Settings } from './types'
+import type {
+  AccessMode,
+  AppState,
+  ExternalListResponse,
+  Settings
+} from './types'
 
 export class ApiError extends Error {
   status: number
@@ -194,5 +199,27 @@ export function postTestEndpoint(): Promise<Record<string, unknown>> {
   return requestJson<Record<string, unknown>>('/api/test', {
     method: 'POST',
     body: JSON.stringify({})
+  })
+}
+
+export function postExternalList(): Promise<ExternalListResponse> {
+  return requestJson<ExternalListResponse>('/api/externalList', {
+    method: 'POST',
+    body: JSON.stringify({})
+  })
+}
+
+export interface ExternalGrantPayload {
+  clientId: string
+  accounts: string[]
+  permissions: string[]
+}
+
+export function postExternalGrant(
+  payload: ExternalGrantPayload
+): Promise<{ ok?: boolean }> {
+  return requestJson<{ ok?: boolean }>('/api/externalGrant', {
+    method: 'POST',
+    body: JSON.stringify(payload)
   })
 }

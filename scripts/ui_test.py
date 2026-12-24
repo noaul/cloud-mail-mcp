@@ -5,6 +5,7 @@ import os, re
 root=Path(__file__).resolve().parent.parent
 dist=root/"web"/"dist"
 state={"endpoint":"https://mails.uov.me/mcp","settings":{"enabled":True,"allowDelete":False,"defaultDomain":"example.org","createLimit":20,"sendLimit":30,"randomLength":10},"domains":["example.net","example.org"],"accounts":[{"id":1,"name":"主账号","email":"root@example.org","primary":True,"managed":False,"unread":1,"group":""},{"id":2,"name":"测试","email":"example@example.org","primary":False,"managed":True,"unread":5,"group":"归档"}],"clients":[],"drafts":[],"logs":[],"stats":{"calls":0,"created":1,"sent":0}}
+state['clients']=[dict(id='desktop',name='Codex',kind='token',permissions=['read'],mode='all',accounts=[],created=1234)]
 state["accounts"][0].update(source="primary",sourceName="主账号",callers=[])
 state["accounts"][1].update(source="desktop",sourceName="Codex",callers=[{"id":"phone","name":"手机"}])
 state["accounts"].append(dict(id=3,name="个人",email="manual@example.net",primary=False,managed=False,
@@ -23,6 +24,13 @@ with sync_playwright() as p:
             url=route.request.url
             if url.endswith('/api/state'):
                 route.fulfill(json=state)
+            elif url.endswith('/api/externalList'):
+                route.fulfill(json=dict(configured=True,errors=[],grants=[],accounts=[
+                    dict(id='cn:1',email='cn@example.org',name='国内',unread=2),
+                    dict(id='global:1',email='abroad@example.org',name='国外',unread=4)]))
+            elif url.endswith('/api/externalGrant'):
+                posts.append(route.request.post_data_json)
+                route.fulfill(json={'ok':True})
             elif url.endswith('/api/keys'):
                 posts.append(route.request.post_data_json)
                 route.fulfill(json={"token":"cma_"+"0"*64})
@@ -39,10 +47,17 @@ with sync_playwright() as p:
         page.route("**/*",intercept)
         page.goto("https://mails.uov.me/")
         page.locator('.dashboard').wait_for(timeout=5000)
-        for tab in ["dashboard","inboxes","clients","api","drafts","logs","settings","guide"]:
+        for tab in ["dashboard","inboxes","clients","external","api","drafts","logs","settings","guide"]:
             page.evaluate("(tab)=>location.hash=tab",tab)
             page.wait_for_timeout(160)
             assert page.evaluate("document.documentElement.scrollWidth")<=width, (width,tab)
+            if tab=='external':
+                page.get_by_role('button',name='配置授权',exact=True).click()
+                page.locator('label').filter(has_text='cn@example.org').last.click()
+                page.locator('label').filter(has_text='读取邮件').last.click()
+                page.get_by_role('button',name='保存授权',exact=True).click()
+                page.get_by_role('button',name='保存授权',exact=True).wait_for(state='hidden')
+                assert posts[-1]==dict(clientId='desktop',accounts=['cn:1'],permissions=['read'])
             if tab=="api":
                 page.get_by_role("button",name="新建密钥").click()
                 page.get_by_placeholder("例如 小米手机").fill("移动端")

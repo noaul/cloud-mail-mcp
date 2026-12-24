@@ -25,7 +25,23 @@ const db=(await api('d1/database?name='+dbName)).find(d=>d.name===dbName)??await
 const kv=(await api('storage/kv/namespaces?per_page=100')).find(d=>d.title===kvName)??await api('storage/kv/namespaces','POST',{title:kvName})
 assert(db.uuid&&kv.id,'Missing storage bindings')
 const query=async (sql,params=[])=>api('d1/database/'+db.uuid+'/query','POST',{sql,params})
-for(const migration of ['001','002','003']){
+const connectors=['DAMAIL_CN_KEY','DAMAIL_GLOBAL_KEY']
+const previous=await api('workers/scripts/'+name+'/deployments')
+const active=previous.deployments?.[0]?.versions??[]
+assert.equal(active.length,1,'Expected one active Worker version for rollback')
+console.log('Rollback version:',active[0].version_id)
+const current=await api('workers/scripts/'+name+'/settings')
+const bindings=new Map(current.bindings.map(b=>[b.name,b.type]))
+const secrets=[]
+for(const key of connectors){
+  const value=process.env[key]?.trim()
+  if(value){
+    assert(/^dm_\S{16,}$/.test(value),'Invalid '+key)
+    secrets.push({name:key,type:'secret_text',text:value})
+  }else if(bindings.get(key)==='secret_text')secrets.push({name:key,type:'inherit'})
+}
+assert.equal(secrets.length,2,'Missing DaMail credentials')
+for(const migration of ['001','002','003','004']){
   const result=await query(readFileSync('migrations/'+migration+'.sql','utf8'))
   assert(result.every(r=>r.success),'Database migration failed')
 }
@@ -33,7 +49,7 @@ console.log('Gateway D1 and OAuth storage ready')
 const metadata={main_module:'worker.mjs',compatibility_date:'2026-12-01',
   compatibility_flags:['nodejs_compat','global_fetch_strictly_public'],
   bindings:[{name:'AI',type:'ai'},{name:'DB',type:'d1',id:db.uuid},{name:'OAUTH_KV',type:'kv_namespace',namespace_id:kv.id},
-    {name:'MAIL',type:'service',service:'cloud-mail',entrypoint:'MailMcpBridge'}]}
+    {name:'MAIL',type:'service',service:'cloud-mail',entrypoint:'MailMcpBridge'},...secrets]}
 const upload=new FormData()
 upload.set('metadata',new Blob([JSON.stringify(metadata)],{type:'application/json'}),'metadata.json')
 upload.set('worker.mjs',new Blob([source],{type:'application/javascript+module'}),'worker.mjs')

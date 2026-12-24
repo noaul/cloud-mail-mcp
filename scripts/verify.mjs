@@ -48,6 +48,7 @@ try{
   const db=await mf.getD1Database('DB','gateway')
   await db.exec(readFileSync('migrations/001.sql','utf8'))
   await db.exec(readFileSync('migrations/003.sql','utf8'))
+  for(let i=0;i<2;i++)await db.exec(readFileSync('migrations/004.sql','utf8'))
   const migrate=()=>db.exec(readFileSync('migrations/002.sql','utf8'))
   await db.exec("INSERT INTO boxes VALUES(5,1,'',42);")
   await db.exec("INSERT INTO logs VALUES('inbox_create','管理台',1,5,43);")

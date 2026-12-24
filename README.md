@@ -1,8 +1,8 @@
-# Cloud Mail MCP
+# Mail Hub MCP
 
 [中文管理台](https://mails.uov.me/) · [健康检查](https://mails.uov.me/health) · [原邮箱](https://mail.uov.me/)
 
-这个独立的 Cloudflare Worker 为 Cloud Mail 主账号提供 Streamable HTTP 接口。地址为 `https://mails.uov.me/mcp`。浏览器直接打开接口可能收到 401，请在管理台或支持 MCP 的客户端中使用。
+这个独立的 Cloudflare Worker 为 Cloud Mail 和两台 DaMail 提供统一的 Streamable HTTP 接口。地址为 `https://mails.uov.me/mcp`。浏览器直接打开接口可能收到 401，请在管理台或支持 MCP 的客户端中使用。
 
 ## 首次使用
 
@@ -12,10 +12,18 @@
 4. 默认范围是 MCP 创建的全部地址。可以额外勾选历史地址，或改成只允许指定地址。指定模式下，客户端自己新创建的地址也会加入授权。全部邮箱模式包含主地址。
 5. 先尝试“列出可用域名和当前授权的邮箱”。初次使用没有托管地址时，空列表属于正常结果。创建前检查默认域名、原邮箱的多地址开关及验证规则。地址显示名会用于发件，私有用途请用分组。
 
+## 第三方邮箱
+
+在[第三方邮箱](https://mails.uov.me/#/external)中选择 MCP 客户端和具体账号，分开授予读取、附件、整理和草稿权限。原有客户端默认没有第三方权限，Cloud Mail 的「全部邮箱」和 REST API 密钥均不包含这些账号。旧客户端可保留原连接名称、地址和令牌。
+
+- 先用 `external_inbox_list` 查看获授权的账号。国内与海外账号分别使用 `cn:` 和 `global:` 前缀。用 `external_email_search` 搜索，`external_email_read` 读取，`external_email_attachment` 获取附件。
+- `external_email_organize` 支持已读和星标操作。`external_email_draft` 可起草、回复、转发或提交网页审批，`external_email_status` 查询状态。第三方工具不能直接发信或删除邮件。
+- 部署时将分别限定账号的 `DAMAIL_CN_KEY` 和 `DAMAIL_GLOBAL_KEY` 配置为发布工作流密钥。上游仅需 `read`、`organize`、`draft`。新增邮箱时还需更新所属 DaMail 实例的密钥授权范围。
+
 ## 客户端
 
 - Gemini 账号有 Custom apps 入口时，在 Connected Apps 中添加 URL。使用相同账号的手机端可按产品支持情况调用。
-- Codex CLI 可执行 `codex mcp add cloud-mail --url https://mails.uov.me/mcp`，再执行 `codex mcp login cloud-mail`。云端任务与本地配置相互独立。
+- Codex CLI 可执行 `codex mcp add mail-hub --url https://mails.uov.me/mcp`，再执行 `codex mcp login mail-hub`。云端任务与本地配置相互独立。
 - ChatGPT 需要允许添加自定义 MCP 的工作区。请在插件设置中使用 OAuth。
 - 安卓手机可用支持自定义请求头的 MCP 客户端，例如 RikkaHub。传输选 Streamable HTTP，设置 Authorization 请求头为 Bearer 加空格和令牌。具体界面随客户端变化。
 
@@ -54,11 +62,11 @@
 
 使用 Node.js 24 或更新版本。执行 `npm ci`、`npm --prefix web ci`、`npm run check`、`npm test`、`npm run build`、`node scripts/verify.mjs`。集成测试通过 Miniflare 在本地运行双 Worker、D1 与 KV，不投递真实邮件。安装 Python Playwright 和 Chromium 后还可执行 `python scripts/ui_test.py`，有相邻 cloud-mail 仓库时一并检查登录交接。可用 MCP_TEST_BROWSER 指定 Chromium 路径。
 
-主邮箱依赖 [noaul/cloud-mail](https://github.com/noaul/cloud-mail) 中的命名导出与登录确认页。两个仓库分别提交。私有仓库推送后，在原邮箱仓库运行 Mail MCP maintenance 工作流，release 输入已审核的完整提交 SHA。默认 check 只读预检。工作流使用只读部署密钥获取指定版本，通过原有账户部署凭据及 MAIL_MCP_ZONE_ID 发布，不在仓库内保存密钥。构建时将管理台和 Worker 打包成同一模块。发布脚本使用 Cloudflare API 绑定自定义域名、D1、KV、定时任务和内部服务。线上验证使用无邮箱授权的临时只读客户端，结束时撤销并验证返回 401。
+主邮箱依赖 [noaul/cloud-mail](https://github.com/noaul/cloud-mail) 中的命名导出与登录确认页。两个仓库分别提交。推送网关代码后，在原邮箱仓库运行 Mail MCP maintenance 工作流，release 输入已审核的完整提交 SHA。默认 check 只读预检。工作流使用只读部署密钥获取指定版本，通过原有账户部署凭据及 MAIL_MCP_ZONE_ID 发布，不在仓库内保存密钥。构建时将管理台和 Worker 打包成同一模块。发布脚本使用 Cloudflare API 绑定自定义域名、D1、KV、定时任务和内部服务。线上验证先检查临时客户端没有邮箱权限，再临时授予第三方只读权限，按账号用随机字符串验证搜索与授权隔离。结束时撤销并验证返回 401。
 
 ## 停用与回滚
 
-先在管理台关闭 MCP 服务并撤销不再需要的客户端。原邮箱可继续使用。可在 Cloudflare 的 cloud-mail-mcp 部署记录中回滚 Worker 或重新发布已验证的 SHA。D1、KV 和已投递的邮件不随代码回滚。第二次迁移只增加表和索引，旧版设置保留至少 4 位的兼容值。回滚无需删表。恢复主邮箱历史版本前，先移除网关对 MailMcpBridge 的绑定或停用并移除依赖该绑定的网关，再回滚主邮箱。请保留独立 D1 和 KV 以便恢复，勿删除原邮箱数据。
+先在管理台关闭 MCP 服务并撤销不再需要的客户端。原邮箱可继续使用。可在 Cloudflare 的 cloud-mail-mcp 部署记录中回滚 Worker 或重新发布已验证的 SHA。D1、KV 和已投递的邮件不随代码回滚。迁移 004 仅增加第三方授权表、草稿映射表和索引，旧版设置保留至少 4 位的兼容值。回滚无需删表。恢复主邮箱历史版本前，先移除网关对 MailMcpBridge 的绑定或停用并移除依赖该绑定的网关，再回滚主邮箱。请保留独立 D1 和 KV 以便恢复，勿删除原邮箱数据。
 
 ## REST API
 
@@ -75,7 +83,7 @@
 
 ### 二级域名与邮箱后缀管理（已选方案，暂未排期）
 
-在现有 Cloud Mail MCP 管理台内增加自用的域名管理模块，复用 Cloudflare Workers 和 D1，沿用现有 SMTP 发信服务，无需新增 VPS。借鉴 [WR.DO](https://github.com/oiov/wr.do) 的多域名 DNS 与邮箱管理界面，以及 [LinuxDoSpace](https://github.com/MoYeRanqianzhi/LinuxDoSpace) 的子域名归属、配额和审计机制。两个参考项目均无需单独部署。
+在现有 Mail Hub MCP 管理台内增加自用的域名管理模块，复用 Cloudflare Workers 和 D1，沿用现有 SMTP 发信服务，无需新增 VPS。借鉴 [WR.DO](https://github.com/oiov/wr.do) 的多域名 DNS 与邮箱管理界面，以及 [LinuxDoSpace](https://github.com/MoYeRanqianzhi/LinuxDoSpace) 的子域名归属、配额和审计机制。两个参考项目均无需单独部署。
 
 1. **域名管理**。在获授权的主域名下创建子域名，支持「仅域名」「仅邮箱」「域名与邮箱」三种用途。写入前预览 DNS 变更，检查记录冲突、保留名称和 Cloudflare 配额。
 2. **邮箱联动**。让 Cloud Mail 动态加载已启用的邮箱后缀。按需配置并验证收件路由和发信认证，目标是新增 `abc.uov.me` 后无需重新部署即可创建 `admin@abc.uov.me`，同时保留原有邮箱和收发配置。

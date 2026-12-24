@@ -9,6 +9,8 @@ export interface Env {
   OAUTH_KV: KVNamespace
   OAUTH_PROVIDER: import('@cloudflare/workers-oauth-provider').OAuthHelpers
   MAIL: { call(action: string, args: Record<string,unknown>): Promise<any> }
+  DAMAIL_CN_KEY?: string
+  DAMAIL_GLOBAL_KEY?: string
 }
 export const permissions = ['read','create','send','manage','attachment','delete'] as const
 export const policySchema = z.object({
@@ -84,6 +86,17 @@ export class Store {
     const id=crypto.randomUUID()
     await this.stmt('INSERT INTO clients VALUES (?,?,?,?,?,?)',id,name,hash?'token':'oauth',hash,JSON.stringify(policy),Date.now()).run()
     return id
+  }
+  async revokeClient(id:string) {
+    try {
+      await this.env.DB.batch([
+        this.stmt('DELETE FROM clients WHERE id=?',id),
+        this.stmt('DELETE FROM external_grants WHERE client=?',id)
+      ])
+    } catch(e) {
+      if(!(e instanceof Error) || !/no such table:\s*external_grants/i.test(e.message)) throw e
+      await this.stmt('DELETE FROM clients WHERE id=?',id).run()
+    }
   }
   async log(name:string,tool:string,ok:boolean,id?:number){
     await this.stmt('INSERT INTO logs VALUES(?,?,?,?,?)',tool,name,+ok,id??null,Date.now()).run()
@@ -241,5 +254,10 @@ export class Store {
       this.stmt("UPDATE drafts SET status='unknown' WHERE status='sending' AND updated<?",Date.now()-900000),
       this.stmt("DELETE FROM drafts WHERE updated<? AND status NOT IN ('pending','draft')",cutoff)
     ])
+    try {
+      await this.stmt('DELETE FROM external_grants WHERE client NOT IN (SELECT id FROM clients)').run()
+    } catch(e) {
+      if(!(e instanceof Error) || !/no such table:\s*external_grants/i.test(e.message)) throw e
+    }
   }
 }

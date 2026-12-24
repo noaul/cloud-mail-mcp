@@ -75,7 +75,7 @@ async function handleTokenLogin() {
       <div class="login-head">
         <BrandMark :size="38" />
         <div class="login-head-text">
-          <h1 class="login-title">Cloud Mail MCP</h1>
+          <h1 class="login-title">Mail Hub MCP</h1>
           <p class="login-domain mono">mails.uov.me</p>
         </div>
       </div>

@@ -2,6 +2,8 @@ import { z } from 'zod/v3'
 import { admin, day, digest, ensure, origin, policySchema, Problem, random, settingsSchema, Store } from './store'
 import { runMail } from './mail'
 import { keyAdmin, listKeys } from './keys'
+import { listExternalAccounts } from './damail'
+import { externalGrant, externalList } from './external-grants'
 
 const mailOrigin='https://mail.uov.me'
 export function redirect(location:string,cookie?:string) {
@@ -60,6 +62,10 @@ export async function api(req:Request,db:Store){
     ensure(await logged(req,db),'请先登录',401)
     return Response.json({...await db.state(await db.settings()),keys:await listKeys(db)})
   }
+  if(req.method==='GET'&&path==='externalList'){
+    ensure(await logged(req,db),'请先登录',401)
+    return Response.json(await externalList(db,listExternalAccounts))
+  }
   ensure(req.method==='POST','不支持的操作',405)
   sameOrigin(req)
   ensure(req.headers.get('Content-Type')?.split(';')[0]==='application/json','请使用 JSON',415)
@@ -104,8 +110,14 @@ export async function api(req:Request,db:Store){
         ensure(r.meta.changes,'授权不存在');result=good();break
       }
       case 'revoke':{
-        await db.stmt('DELETE FROM clients WHERE id=?',id()).run()
+        await db.revokeClient(id())
         result=good();break
+      }
+      case 'externalList':{
+        result=good(await externalList(db,listExternalAccounts));break
+      }
+      case 'externalGrant':{
+        result=good(await externalGrant(db,body,listExternalAccounts));break
       }
       case 'drafts':{
         const action=z.enum(['send','cancel']).parse(body.action)
@@ -129,7 +141,7 @@ export async function api(req:Request,db:Store){
     ok=true
     return result
   }finally{
-    if(['keys','keys/update','keys/enable','keys/revoke','clients','clients/update','revoke','settings','drafts','test'].includes(path))
+    if(['keys','keys/update','keys/enable','keys/revoke','clients','clients/update','revoke','externalGrant','settings','drafts','test'].includes(path))
       await db.log(admin.name,path==='drafts'?'drafts.'+String(body.action).slice(0,12):path,ok)
   }
 }

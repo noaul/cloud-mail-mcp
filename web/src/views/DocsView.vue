@@ -4,7 +4,7 @@ import BrandMark from '../components/BrandMark.vue'
 import {useTheme} from '../composables/useTheme'
 import {modes} from '../../../src/prefix'
 useTheme()
-document.title='REST API 使用指南 · Cloud Mail'
+document.title='REST API 使用指南 · Mail Hub MCP'
 const routes=[
   ['GET','/domains','有效密钥','返回 domains 数组，域名不带 @。'],
   ['GET','/inboxes','有效密钥','返回本密钥创建的 inboxes。可按 domain、group 过滤。'],
@@ -53,7 +53,7 @@ const lang=ref('curl')
 </script>
 <template>
 <main class="docs">
-  <header><BrandMark :size="28"/><strong>Cloud Mail</strong><a class="btn btn-sm" href="/#/api">管理密钥</a></header>
+  <header><BrandMark :size="28"/><strong>Mail Hub MCP</strong><a class="btn btn-sm" href="/#/api">管理密钥</a></header>
   <h1>REST API 使用指南</h1>
   <p>在管理台为每个应用单独签发密钥，存入环境变量 <code>MAIL_API_KEY</code>。只可访问该密钥创建的邮箱。请在服务端或本机脚本中调用，避免在网页源码中存放密钥。</p>
   <pre>https://mails.uov.me/api/v1
