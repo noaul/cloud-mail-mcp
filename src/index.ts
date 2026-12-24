@@ -58,6 +58,10 @@ async function route(req:Request,env:Env,ctx:ExecutionContext){
   if(path==='/api/v1'||path.startsWith('/api/v1/'))return rest(req,new Store(env))
   if(path.startsWith('/api/'))return api(req,new Store(env))
   if(path.startsWith('/admin/'))return login(req,new Store(env))
+  if(path==='/.well-known/oauth-protected-resource' && req.method==='GET'){
+    url.pathname+='/mcp'
+    return provider.fetch(new Request(url,req),env,ctx)
+  }
   if(path==='/mcp'){
     const from=req.headers.get('Origin')
     ensure(!from||[origin,'https://chatgpt.com','https://gemini.google.com'].includes(from),'来源不允许',403)

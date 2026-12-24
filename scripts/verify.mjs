@@ -175,6 +175,9 @@ try{
   await json('/api/revoke',{id})
   assert.equal((await call('/mcp',{},{Authorization:'Bearer '+token})).status,401)
   console.log('PASS login, replay, policy, D1, MCP, immediate sending, concurrent retries, drafts, unknown status, attachments, deletion and revocation')
+  const resource=await json('/.well-known/oauth-protected-resource/mcp')
+  assert.equal(resource.resource,base+'/mcp')
+  assert.deepEqual(await json('/.well-known/oauth-protected-resource'),resource)
   const metadata=await json('/.well-known/oauth-authorization-server')
   const redirect_uri='https://client.example.org/callback'
   const reg=await call('/oauth/register',{client_name:'Local smoke',redirect_uris:[redirect_uri],token_endpoint_auth_method:'none'})
