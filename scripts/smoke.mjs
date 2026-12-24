@@ -45,13 +45,14 @@ export async function smoke(query){
       const create=tools.find(t=>t.name==='inbox_create')?.inputSchema.properties
       const list=tools.find(t=>t.name==='inbox_list')?.inputSchema.properties
       const send=tools.find(t=>t.name==='email_compose')?.description
-      if(tools.length===11 && create?.length.minimum===2 && create?.pattern && create?.startsWith && list?.domain && list?.source && send?.includes('立即发送'))break
-      assert(i<5,'Expected new mailbox filters, prefix rules and direct sending')
+      // During a rollout consecutive requests may reach different Worker versions.
+      const formatted=['email_compose','email_draft'].every(name=>{
+        const fields=tools.find(t=>t.name===name)?.inputSchema.properties
+        return fields?.html && fields?.heading && fields?.bodyFontSize && fields?.headingFontSize
+      })
+      if(formatted && tools.length===11 && create?.length.minimum===2 && create?.pattern && create?.startsWith && list?.domain && list?.source && send?.includes('立即发送'))break
+      assert(i<5,'Expected formatted mail, mailbox filters, prefix rules and direct sending')
       await pause(2500)
-    }
-    for (const name of ['email_compose','email_draft']){
-      const fields=(await call('tools/list')).tools.find(t=>t.name===name)?.inputSchema.properties
-      assert(fields?.html && fields?.heading && fields?.bodyFontSize && fields?.headingFontSize,'Missing formatted mail schema')
     }
     console.log('PASS live prefix, filter, direct-send and formatted mail schemas')
     const invoke=async (name,args={})=>JSON.parse((await call('tools/call',{name,arguments:args})).content[0].text)

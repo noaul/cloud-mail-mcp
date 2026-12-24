@@ -101,6 +101,10 @@ try{
   const {id,token}=await json('/api/clients',{name:'test',mode:'managed',accounts:[],permissions:['create','send','read','delete','manage','attachment']})
   const tools=await mcp(token,'tools/list')
   assert.equal(tools.result.tools.length,11)
+  for (const name of ['email_compose','email_draft']){
+    const fields=tools.result.tools.find(t=>t.name===name)?.inputSchema.properties
+    assert(fields?.html && fields?.heading && fields?.bodyFontSize && fields?.headingFontSize,'Missing formatted mail schema: '+name+' '+Object.keys(fields))
+  }
   const createProps=tools.result.tools.find(t=>t.name==='inbox_create').inputSchema.properties
   assert.equal(createProps.length.minimum,2)
   assert(createProps.pattern && createProps.startsWith)
