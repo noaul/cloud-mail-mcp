@@ -147,22 +147,22 @@ export const EXTERNAL_PERMISSION_LIST: ExternalPermissionMeta[] = [
   {
     key: 'read',
     label: '读取邮件',
-    desc: '列出已授权外部账号的邮件、检索并读取正文'
+    desc: '列出邮件、搜索与读取正文'
   },
   {
     key: 'attachment',
     label: '附件访问',
-    desc: '读取外部邮件附件或在草稿中附带附件'
+    desc: '下载附件或在草稿中附带附件'
   },
   {
     key: 'manage',
     label: '已读 / 星标',
-    desc: '标记外部邮件已读、未读或加星标'
+    desc: '标记已读、未读或星标'
   },
   {
     key: 'draft',
-    label: '草稿与提交审批',
-    desc: '创建外部邮件草稿并提交发件审批（不可直接发送）'
+    label: '草稿与审批',
+    desc: '保存草稿并提交网页发件审批'
   }
 ]
 
@@ -180,32 +180,32 @@ export const PERMISSION_LIST: PermissionMeta[] = [
   {
     key: 'read',
     label: '读取邮件',
-    desc: '列出邮箱、检索与读取邮件正文'
+    desc: '列出邮箱、搜索与读取正文'
   },
   {
     key: 'create',
     label: '创建邮箱',
-    desc: '按策略新建托管邮箱地址'
+    desc: '新建托管邮箱地址'
   },
   {
     key: 'manage',
     label: '管理邮箱',
-    desc: '重命名邮箱或调整所属分组'
+    desc: '改名、分组、已读与星标'
   },
   {
     key: 'send',
     label: '直接发信',
-    desc: '立即发出邮件，也可以保存和发送草稿'
+    desc: '立即发信或管理发送草稿'
   },
   {
     key: 'attachment',
     label: '附件访问',
-    desc: '读取邮件附件或在草稿中附带附件'
+    desc: '下载附件或在草稿中附带附件'
   },
   {
     key: 'delete',
     label: '删除邮箱',
-    desc: '高危权限：需全局开启且为当前客户端单独授权',
+    desc: '需同时开启全局删除开关',
     danger: true
   }
 ]
@@ -219,19 +219,19 @@ export const ACCESS_MODE_META: Record<
   { label: string; short: string; desc: string }
 > = {
   managed: {
-    label: '托管邮箱与额外授权',
+    label: '托管邮箱与额外勾选',
     short: '托管邮箱',
-    desc: '默认可访问 MCP 创建的邮箱，也可额外勾选已有地址。'
+    desc: '可访问 MCP 创建的邮箱及下方勾选地址'
   },
   selected: {
-    label: '指定邮箱列表',
+    label: '仅指定邮箱',
     short: '指定邮箱',
-    desc: '可访问勾选的邮箱和该客户端新建的地址。'
+    desc: '仅可访问下方勾选邮箱及该客户端新建的地址'
   },
   all: {
-    label: '全部邮箱（仅原 Cloud Mail）',
-    short: '全部原 Cloud Mail',
-    desc: '仅可访问原 Cloud Mail 账户下所有邮箱（包含主账号），不含第三方邮箱；第三方邮箱需在「第三方邮箱」页单独授权，请谨慎授予。'
+    label: '全部自建邮箱',
+    short: '全部自建',
+    desc: '包含主账号在内的所有自建邮箱（不含第三方邮箱）'
   }
 }
 

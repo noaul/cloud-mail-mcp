@@ -164,6 +164,41 @@ export function postCreateInbox(
   })
 }
 
+export interface BatchCreateInboxItem {
+  prefix: string
+  domain?: string
+}
+
+export interface BatchCreateInboxPayload {
+  items: BatchCreateInboxItem[]
+  name?: string
+  group?: string
+}
+
+export interface BatchCreateInboxResult {
+  ok: boolean
+  created: { id: number; email: string; name: string; group: string }[]
+  failed: { prefix: string; domain: string; error: string }[]
+}
+
+export function postBatchCreateInboxes(
+  payload: BatchCreateInboxPayload
+): Promise<BatchCreateInboxResult> {
+  const body: BatchCreateInboxPayload = {
+    items: payload.items.map((it) => ({
+      prefix: it.prefix.trim(),
+      ...(it.domain?.trim() ? { domain: it.domain.trim() } : {})
+    }))
+  }
+  if (payload.name?.trim()) body.name = payload.name.trim()
+  if (payload.group !== undefined) body.group = payload.group.trim()
+
+  return requestJson<BatchCreateInboxResult>('/api/inboxes/batch', {
+    method: 'POST',
+    body: JSON.stringify(body)
+  })
+}
+
 export interface ManageInboxPayload {
   action: 'rename' | 'group' | 'delete'
   accountId: number
@@ -176,6 +211,29 @@ export function postManageInbox(
   payload: ManageInboxPayload
 ): Promise<{ ok: boolean }> {
   return requestJson<{ ok: boolean }>('/api/manage', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  })
+}
+
+export type BatchManageInboxPayload =
+  | { action: 'group'; accountIds: number[]; group: string }
+  | { action: 'rename'; accountIds: number[]; name: string }
+  | {
+      action: 'delete'
+      items: { accountId: number; confirmEmail: string }[]
+    }
+
+export interface BatchManageInboxResult {
+  ok: boolean
+  succeeded: number[]
+  failed: { accountId: number; error: string }[]
+}
+
+export function postBatchManageInboxes(
+  payload: BatchManageInboxPayload
+): Promise<BatchManageInboxResult> {
+  return requestJson<BatchManageInboxResult>('/api/manage/batch', {
     method: 'POST',
     body: JSON.stringify(payload)
   })

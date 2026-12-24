@@ -131,6 +131,100 @@ export async function api(req:Request,db:Store){
         catch(e){throw new Problem(e instanceof Error?e.message:'邮箱操作失败')}
         break
       }
+      case 'inboxes/batch':{
+        const parsed=z.object({
+          items:z.array(z.object({
+            prefix:z.string().trim().min(2).max(64),
+            domain:z.string().trim().min(1).max(253).optional()
+          }).strict()).min(1).max(25),
+          name:z.string().trim().max(30).optional(),
+          group:z.string().trim().max(64).optional()
+        }).strict().parse(body)
+        const group=parsed.group!==undefined?parsed.group:'手动创建'
+        const name=parsed.name||undefined
+        const baseCtx=await db.context(admin,s)
+        let cachedDomains:Promise<any>|undefined
+        const ctx={...baseCtx,call:(action:string,args:Record<string,unknown>)=>{
+          if(action==='domains')return cachedDomains??=baseCtx.call(action,args)
+          return baseCtx.call(action,args)
+        }}
+        const seen=new Set<string>()
+        const created:{id:number,email:string,name:string,group:string}[]=[]
+        const failed:{prefix:string,domain:string,error:string}[]=[]
+        for(const item of parsed.items){
+          const dom=(item.domain??s.defaultDomain).toLowerCase()
+          const key=item.prefix.toLowerCase()+'@'+dom
+          if(seen.has(key))continue
+          seen.add(key)
+          try{
+            const row=await runMail(ctx,'inbox_create',{
+              prefix:item.prefix,
+              ...(item.domain?{domain:item.domain}:{}),
+              ...(name?{name}:{}),
+              group
+            }) as {id:number,email:string,name:string,group:string}
+            created.push(row)
+          }catch(e){
+            const msg=e instanceof Error?e.message:'创建失败'
+            failed.push({prefix:item.prefix,domain:dom,error:msg})
+            if(/禁用|额度/.test(msg))break
+          }
+        }
+        if(!created.length&&failed.length)throw new Problem(failed[0]!.error)
+        result=good({created,failed});break
+      }
+      case 'manage/batch':{
+        const parsed=z.discriminatedUnion('action',[
+          z.object({
+            action:z.literal('group'),
+            accountIds:z.array(z.number().int().positive().safe()).min(1).max(50),
+            group:z.string().trim().max(64)
+          }).strict(),
+          z.object({
+            action:z.literal('rename'),
+            accountIds:z.array(z.number().int().positive().safe()).min(1).max(50),
+            name:z.string().trim().min(1).max(30)
+          }).strict(),
+          z.object({
+            action:z.literal('delete'),
+            items:z.array(z.object({
+              accountId:z.number().int().positive().safe(),
+              confirmEmail:z.string().max(254).email()
+            }).strict()).min(1).max(25)
+          }).strict()
+        ]).parse(body)
+        const baseCtx=await db.context(admin,s)
+        let cachedAccounts:Promise<any>|undefined
+        const ctx={...baseCtx,call:(action:string,args:Record<string,unknown>)=>{
+          if(action==='accounts')return cachedAccounts??=baseCtx.call(action,args)
+          return baseCtx.call(action,args)
+        }}
+        const succeeded:number[]=[]
+        const failed:{accountId:number,error:string}[]=[]
+        const entries=parsed.action==='delete'
+          ? parsed.items.map(it=>({accountId:it.accountId,payload:{action:'delete' as const,accountId:it.accountId,confirmEmail:it.confirmEmail}}))
+          : parsed.accountIds.map(accountId=>({
+              accountId,
+              payload:parsed.action==='group'
+                ? {action:'group' as const,accountId,group:parsed.group}
+                : {action:'rename' as const,accountId,name:parsed.name}
+            }))
+        const seen=new Set<number>()
+        for(const entry of entries){
+          if(seen.has(entry.accountId))continue
+          seen.add(entry.accountId)
+          try{
+            await runMail(ctx,'inbox_manage',entry.payload)
+            succeeded.push(entry.accountId)
+          }catch(e){
+            const msg=e instanceof Error?e.message:'操作失败'
+            failed.push({accountId:entry.accountId,error:msg})
+            if(/禁用/.test(msg))break
+          }
+        }
+        if(!succeeded.length&&failed.length)throw new Problem(failed[0]!.error)
+        result=good({succeeded,failed});break
+      }
       case 'test':{
         ensure(s.enabled,'服务未开启')
         ensure((await db.env.MAIL.call('domains',{})).length,'暂无可用域名')

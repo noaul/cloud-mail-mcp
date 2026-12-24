@@ -14,7 +14,7 @@
 
 ## 第三方邮箱
 
-在[第三方邮箱](https://mails.uov.me/#/external)中选择 MCP 客户端和具体账号，分开授予读取、附件、整理和草稿权限。原有客户端默认没有第三方权限，Cloud Mail 的「全部邮箱」和 REST API 密钥均不包含这些账号。旧客户端可保留原连接名称、地址和令牌。
+在[客户端授权](https://mails.uov.me/#/clients)中选择 MCP 客户端，统一管理自建邮箱与第三方外部账号权限（支持分开授予读取、附件、整理和草稿权限），在[第三方邮箱](https://mails.uov.me/#/external)查看各站点账号与未读状态。原有客户端默认没有第三方权限，Cloud Mail 的「全部自建邮箱」和 REST API 密钥均不包含外部账号。旧客户端可保留原连接名称、地址和令牌。
 
 - 先用 `external_inbox_list` 查看获授权的账号。国内与海外账号分别使用 `cn:` 和 `global:` 前缀。用 `external_email_search` 搜索，`external_email_read` 读取，`external_email_attachment` 获取附件。
 - `external_email_organize` 支持已读和星标操作。`external_email_draft` 可起草、回复、转发或提交网页审批，`external_email_status` 查询状态。第三方工具不能直接发信或删除邮件。

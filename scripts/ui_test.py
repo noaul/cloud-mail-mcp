@@ -34,7 +34,17 @@ with sync_playwright() as p:
             elif url.endswith('/api/keys'):
                 posts.append(route.request.post_data_json)
                 route.fulfill(json={"token":"cma_"+"0"*64})
-            elif url.endswith(('/api/settings','/api/inboxes','/api/drafts')):
+            elif url.endswith('/api/inboxes/batch'):
+                payload=route.request.post_data_json
+                posts.append(payload)
+                created=[dict(id=100+i,email=f"{it['prefix']}@{it.get('domain','example.org')}",name=payload.get('name',''),group=payload.get('group','手动创建')) for i,it in enumerate(payload['items'])]
+                route.fulfill(json={"ok":True,"created":created,"failed":[]})
+            elif url.endswith('/api/manage/batch'):
+                payload=route.request.post_data_json
+                posts.append(payload)
+                ids=payload.get('accountIds') or [it['accountId'] for it in payload.get('items',[])]
+                route.fulfill(json={"ok":True,"succeeded":ids,"failed":[]})
+            elif url.endswith(('/api/settings','/api/inboxes','/api/drafts','/api/clients/update')):
                 posts.append(route.request.post_data_json)
                 if url.endswith('/api/settings'):
                     state["settings"].update(posts[-1])
@@ -47,17 +57,22 @@ with sync_playwright() as p:
         page.route("**/*",intercept)
         page.goto("https://mails.uov.me/")
         page.locator('.dashboard').wait_for(timeout=5000)
+        for group_title in ("邮箱管理","授权与接入","系统"):
+            assert group_title in page.locator(".sidebar-nav").text_content()
         for tab in ["dashboard","inboxes","clients","external","api","drafts","logs","settings","guide"]:
             page.evaluate("(tab)=>location.hash=tab",tab)
             page.wait_for_timeout(160)
             assert page.evaluate("document.documentElement.scrollWidth")<=width, (width,tab)
-            if tab=='external':
-                page.get_by_role('button',name='配置授权',exact=True).click()
+            if tab=='clients':
+                page.get_by_role('button',name='第三方授权',exact=True).click()
                 page.locator('label').filter(has_text='cn@example.org').last.click()
                 page.locator('label').filter(has_text='读取邮件').last.click()
                 page.get_by_role('button',name='保存授权',exact=True).click()
                 page.get_by_role('button',name='保存授权',exact=True).wait_for(state='hidden')
                 assert posts[-1]==dict(clientId='desktop',accounts=['cn:1'],permissions=['read'])
+            if tab=='external':
+                assert 'cn@example.org' in page.locator('body').inner_text()
+                assert '配置授权' not in page.locator('body').inner_text()
             if tab=="api":
                 page.get_by_role("button",name="新建密钥").click()
                 page.get_by_placeholder("例如 小米手机").fill("移动端")
@@ -114,6 +129,33 @@ with sync_playwright() as p:
                 confirm.click()
                 confirm.wait_for(state="hidden")
                 assert posts[-1]["prefix"]=="xy"
+                # Batch create: same prefix across multiple domains
+                page.get_by_role('button',name='批量创建',exact=True).click()
+                page.locator('#batch-same-prefix').fill('team')
+                bconfirm=page.get_by_role('button',name='确认创建 (2)',exact=True)
+                bconfirm.click()
+                bconfirm.wait_for(state='hidden')
+                assert posts[-1]==dict(items=[dict(prefix='team',domain='example.org'),dict(prefix='team',domain='example.net')],group='手动创建')
+                # Batch create: same prefix + sequential numbers
+                page.get_by_role('button',name='批量创建',exact=True).click()
+                page.get_by_role('button',name='同前缀 + 序号',exact=True).click()
+                page.locator('#batch-seq-prefix').fill('proj')
+                page.locator('#batch-seq-count').fill('3')
+                bconfirm3=page.get_by_role('button',name='确认创建 (3)',exact=True)
+                bconfirm3.click()
+                bconfirm3.wait_for(state='hidden')
+                assert posts[-1]['items']==[dict(prefix='proj01',domain='example.org'),dict(prefix='proj02',domain='example.org'),dict(prefix='proj03',domain='example.org')]
+                # Batch manage: select accounts, check delete disabled, batch group
+                page.get_by_label('选择邮箱 example@example.org',exact=True).check()
+                page.get_by_label('选择邮箱 manual@example.net',exact=True).check()
+                assert page.get_by_role('button',name='批量删除',exact=True).is_disabled()
+                assert page.evaluate("document.documentElement.scrollWidth")<=width
+                page.get_by_role('button',name='批量分组',exact=True).click()
+                page.locator('#batch-manage-input').fill('项目A')
+                page.get_by_role('button',name='保存',exact=True).click()
+                page.get_by_role('button',name='保存',exact=True).wait_for(state='hidden')
+                assert posts[-1]==dict(action='group',accountIds=[2,3],group='项目A')
+                page.get_by_role('button',name='取消选择',exact=True).click()
             if tab=="settings":
                 field("生成规则").select_option("repeatLetters")
                 field("前缀总长度").fill("2")

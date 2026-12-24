@@ -40,66 +40,46 @@ import { formatShortTime } from './utils/format'
 interface NavItemDef {
   id: NavTab
   label: string
-  desc: string
   icon: typeof LayoutDashboard
 }
 
-const NAV_ITEMS: NavItemDef[] = [
+interface NavGroupDef {
+  title?: string
+  items: NavItemDef[]
+}
+
+const NAV_GROUPS: NavGroupDef[] = [
   {
-    id: 'dashboard',
-    label: '仪表盘',
-    desc: '服务状态、配额概览与草稿',
-    icon: LayoutDashboard
+    items: [
+      { id: 'dashboard', label: '仪表盘', icon: LayoutDashboard }
+    ]
   },
   {
-    id: 'inboxes',
-    label: '邮箱管理',
-    desc: '创建托管邮箱、维护名称分组与安全删除',
-    icon: Inbox
+    title: '邮箱管理',
+    items: [
+      { id: 'inboxes', label: '自建邮箱', icon: Inbox },
+      { id: 'external', label: '第三方邮箱', icon: Globe },
+      { id: 'drafts', label: '草稿与发件', icon: FileCheck2 }
+    ]
   },
   {
-    id: 'external',
-    label: '第三方邮箱',
-    desc: '查看外部邮箱未读与按 MCP 客户端单独授权',
-    icon: Globe
+    title: '授权与接入',
+    items: [
+      { id: 'clients', label: '客户端授权', icon: KeyRound },
+      { id: 'api', label: 'API 密钥', icon: Braces },
+      { id: 'guide', label: '接入说明', icon: BookOpen }
+    ]
   },
   {
-    id: 'clients',
-    label: '客户端授权',
-    desc: '签发访问令牌、配置权限与邮箱访问范围',
-    icon: KeyRound
-  },
-  {
-    id: 'api',
-    label: 'API 管理',
-    desc: '管理密钥、权限与调用额度',
-    icon: Braces
-  },
-  {
-    id: 'drafts',
-    label: '发件记录 / 草稿',
-    desc: '查看发送状态，管理未发送的草稿',
-    icon: FileCheck2
-  },
-  {
-    id: 'logs',
-    label: '日志',
-    desc: 'MCP 与 API 调用记录及执行结果',
-    icon: ScrollText
-  },
-  {
-    id: 'settings',
-    label: '设置',
-    desc: '全局开关、默认域名与频率配额策略',
-    icon: SettingsIcon
-  },
-  {
-    id: 'guide',
-    label: '接入说明',
-    desc: '服务端点配置、认证方式与在线连通测试',
-    icon: BookOpen
+    title: '系统',
+    items: [
+      { id: 'logs', label: '调用日志', icon: ScrollText },
+      { id: 'settings', label: '系统设置', icon: SettingsIcon }
+    ]
   }
 ]
+
+const NAV_ITEMS: NavItemDef[] = NAV_GROUPS.flatMap((g) => g.items)
 
 const VALID_TABS = new Set<NavTab>(NAV_ITEMS.map((i) => i.id))
 
@@ -121,6 +101,7 @@ const refreshing = ref(false)
 const loggingOut = ref(false)
 const lastUpdatedAt = ref<number | null>(null)
 const sidebarOpen = ref(false)
+const refreshTick = ref(0)
 
 function normalizeState(raw: AppState): AppState {
   return {
@@ -160,6 +141,7 @@ async function loadState(silent = false) {
     const data = await fetchState()
     state.value = normalizeState(data)
     lastUpdatedAt.value = Date.now()
+    refreshTick.value += 1
     bootMode.value = 'ready'
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
@@ -316,23 +298,32 @@ const draftCount = computed(() =>
       </div>
 
       <nav class="sidebar-nav" aria-label="后台导航">
-        <button
-          v-for="item in NAV_ITEMS"
-          :key="item.id"
-          type="button"
-          class="nav-item"
-          :class="{ active: activeTab === item.id }"
-          @click="navigate(item.id)"
+        <div
+          v-for="(group, gIdx) in NAV_GROUPS"
+          :key="group.title || `g-${gIdx}`"
+          class="nav-group"
         >
-          <component :is="item.icon" :size="16" />
-          <span class="nav-item-label truncate">{{ item.label }}</span>
-          <span
-            v-if="item.id === 'drafts' && draftCount > 0"
-            class="nav-badge"
+          <div v-if="group.title" class="nav-group-title">
+            {{ group.title }}
+          </div>
+          <button
+            v-for="item in group.items"
+            :key="item.id"
+            type="button"
+            class="nav-item"
+            :class="{ active: activeTab === item.id }"
+            @click="navigate(item.id)"
           >
-            {{ draftCount }}
-          </span>
-        </button>
+            <component :is="item.icon" :size="16" />
+            <span class="nav-item-label truncate">{{ item.label }}</span>
+            <span
+              v-if="item.id === 'drafts' && draftCount > 0"
+              class="nav-badge"
+            >
+              {{ draftCount }}
+            </span>
+          </button>
+        </div>
       </nav>
 
       <div class="sidebar-footer">
@@ -370,7 +361,6 @@ const draftCount = computed(() =>
             <Menu :size="18" />
           </button>
           <h1 class="topbar-title truncate">{{ currentNav.label }}</h1>
-          <span class="topbar-desc truncate">{{ currentNav.desc }}</span>
         </div>
 
         <div class="topbar-right">
@@ -404,12 +394,14 @@ const draftCount = computed(() =>
         <ExternalView
           v-else-if="activeTab === 'external'"
           :state="state"
+          :refresh-tick="refreshTick"
           @navigate="navigate"
           @unauthorized="handleUnauthorized"
         />
         <ClientsView
           v-else-if="activeTab === 'clients'"
           :state="state"
+          :refresh-tick="refreshTick"
           @refresh="loadState(true)"
           @unauthorized="handleUnauthorized"
         />

@@ -1,29 +1,41 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   AlertTriangle,
   Check,
   Copy,
+  Globe,
+  Inbox,
   KeyRound,
   Loader2,
   Pencil,
   Plus,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
-  Trash2
+  Trash2,
+  WifiOff
 } from 'lucide-vue-next'
 import BaseModal from '../components/BaseModal.vue'
 import {
   ACCESS_MODE_META,
+  EXTERNAL_PERMISSION_LIST,
+  EXTERNAL_PERMISSION_MAP,
   PERMISSION_LIST,
   PERMISSION_MAP,
   type AccessMode,
   type AppState,
-  type Client
+  type Client,
+  type ExternalAccount,
+  type ExternalGrant,
+  type ExternalListResponse,
+  type ExternalPermission
 } from '../types'
 import {
   ApiError,
   postCreateClient,
+  postExternalGrant,
+  postExternalList,
   postRevokeClient,
   postUpdateClient
 } from '../api'
@@ -32,6 +44,7 @@ import { useToast } from '../composables/useToast'
 
 const props = defineProps<{
   state: AppState
+  refreshTick?: number
 }>()
 
 const emit = defineEmits<{
@@ -41,9 +54,163 @@ const emit = defineEmits<{
 
 const toast = useToast()
 
+const VALID_EXTERNAL_PERMS = new Set<string>(
+  EXTERNAL_PERMISSION_LIST.map((item) => item.key)
+)
+
 const sortedClients = computed(() =>
   [...props.state.clients].sort((a, b) => b.created - a.created)
 )
+
+// External accounts & per-client grants loaded on demand
+const extLoading = ref(false)
+const extLoaded = ref(false)
+const extConfigured = ref(true)
+const extAccounts = ref<ExternalAccount[]>([])
+const extGrants = ref<ExternalGrant[]>([])
+const extErrors = ref<string[]>([])
+const extRequestError = ref('')
+let extSeq = 0
+
+function regionOfId(id: string): {
+  key: string
+  label: string
+  badgeClass: string
+} {
+  const idx = id.indexOf(':')
+  const prefix = idx > 0 ? id.slice(0, idx).toLowerCase() : ''
+  if (prefix === 'cn') {
+    return { key: 'cn', label: '国内', badgeClass: 'badge-info' }
+  }
+  if (prefix === 'global') {
+    return { key: 'global', label: '国外', badgeClass: 'badge-accent' }
+  }
+  return {
+    key: prefix || 'other',
+    label: prefix ? prefix.toUpperCase() : '外部',
+    badgeClass: ''
+  }
+}
+
+function normalizeExternal(raw: ExternalListResponse) {
+  extConfigured.value = Boolean(raw?.configured)
+  extAccounts.value = Array.isArray(raw?.accounts)
+    ? raw.accounts.map((acc) => ({
+        id: String(acc.id ?? ''),
+        email: String(acc.email ?? ''),
+        name: String(acc.name ?? ''),
+        unread: Number.isFinite(Number(acc.unread)) ? Number(acc.unread) : 0
+      }))
+    : []
+  extGrants.value = Array.isArray(raw?.grants)
+    ? raw.grants
+        .filter((g) => g && typeof g.clientId === 'string' && g.clientId)
+        .map((g) => ({
+          clientId: g.clientId,
+          accounts: Array.isArray(g.accounts)
+            ? [...new Set(g.accounts.map(String).filter(Boolean))]
+            : [],
+          permissions: Array.isArray(g.permissions)
+            ? [
+                ...new Set(
+                  g.permissions
+                    .map(String)
+                    .filter((p) => VALID_EXTERNAL_PERMS.has(p))
+                )
+              ]
+            : []
+        }))
+    : []
+  extErrors.value = Array.isArray(raw?.errors)
+    ? raw.errors.map(String).filter(Boolean)
+    : []
+}
+
+async function loadExternal(manual = false) {
+  const seq = ++extSeq
+  extLoading.value = true
+  extRequestError.value = ''
+  try {
+    const res = await postExternalList()
+    if (seq !== extSeq) return
+    normalizeExternal(res)
+    extLoaded.value = true
+    if (manual) {
+      if (extErrors.value.length > 0) {
+        toast.warning('已刷新，部分第三方邮箱站点离线')
+      } else {
+        toast.success('第三方邮箱状态已刷新')
+      }
+    }
+  } catch (err) {
+    if (seq !== extSeq) return
+    if (err instanceof ApiError && err.status === 401) {
+      emit('unauthorized')
+      return
+    }
+    const msg =
+      err instanceof ApiError ? err.message : '无法连接第三方邮箱服务'
+    extRequestError.value = msg
+    if (manual) toast.error(msg)
+  } finally {
+    if (seq === extSeq) extLoading.value = false
+  }
+}
+
+onMounted(() => {
+  void loadExternal(false)
+})
+
+watch(
+  () => props.refreshTick,
+  () => {
+    void loadExternal(false)
+  }
+)
+
+onBeforeUnmount(() => {
+  extSeq += 1
+})
+
+const extAccountMap = computed(() => {
+  const map = new Map<string, ExternalAccount>()
+  for (const acc of extAccounts.value) map.set(acc.id, acc)
+  return map
+})
+
+const extGrantMap = computed(() => {
+  const map = new Map<string, ExternalGrant>()
+  for (const g of extGrants.value) map.set(g.clientId, g)
+  return map
+})
+
+function hasActiveExtGrant(grant?: ExternalGrant | null): boolean {
+  return Boolean(
+    grant && grant.accounts.length > 0 && grant.permissions.length > 0
+  )
+}
+
+function hasAnyExtGrant(grant?: ExternalGrant | null): boolean {
+  return Boolean(
+    grant && (grant.accounts.length > 0 || grant.permissions.length > 0)
+  )
+}
+
+function applyLocalExtGrant(
+  clientId: string,
+  nextAccounts: string[],
+  nextPermissions: string[]
+) {
+  const rest = extGrants.value.filter((g) => g.clientId !== clientId)
+  if (nextAccounts.length > 0 || nextPermissions.length > 0) {
+    rest.push({
+      clientId,
+      accounts: [...nextAccounts],
+      permissions: [...nextPermissions]
+    })
+  }
+  extGrants.value = rest
+}
 
 function handleError(err: unknown, fallback: string) {
   if (err instanceof ApiError) {
@@ -69,9 +236,22 @@ function kindLabel(kind: string): string {
   return kind || '客户端'
 }
 
-// Create / Edit Client Modal
+function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false
+  const set = new Set(a)
+  return b.every((x) => set.has(x))
+}
+
+function sameNumberSet(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false
+  const set = new Set(a)
+  return b.every((x) => set.has(x))
+}
+
+// Unified Create / Edit Client Modal (Cloud Mail + External DaMail)
 const formModal = reactive<{
   open: boolean
+  tab: 'cloud' | 'external'
   editingId: string | null
   name: string
   kind: string
@@ -79,9 +259,15 @@ const formModal = reactive<{
   mode: AccessMode
   accounts: number[]
   accountQuery: string
+  extAccounts: string[]
+  extInitialOfflineIds: string[]
+  extPermissions: ExternalPermission[]
+  extQuery: string
+  extRegion: 'all' | 'cn' | 'global'
   submitting: boolean
 }>({
   open: false,
+  tab: 'cloud',
   editingId: null,
   name: '',
   kind: '',
@@ -89,28 +275,54 @@ const formModal = reactive<{
   mode: 'managed',
   accounts: [],
   accountQuery: '',
+  extAccounts: [],
+  extInitialOfflineIds: [],
+  extPermissions: [],
+  extQuery: '',
+  extRegion: 'all',
   submitting: false
 })
 
 function openCreateClient() {
   formModal.editingId = null
+  formModal.tab = 'cloud'
   formModal.name = ''
   formModal.kind = ''
   formModal.permissions = ['read']
   formModal.mode = 'managed'
   formModal.accounts = []
   formModal.accountQuery = ''
+  formModal.extAccounts = []
+  formModal.extInitialOfflineIds = []
+  formModal.extPermissions = []
+  formModal.extQuery = ''
+  formModal.extRegion = 'all'
   formModal.open = true
 }
 
-function openEditClient(client: Client) {
+function openEditClient(client: Client, initialTab: 'cloud' | 'external' = 'cloud') {
+  const currentExt = extGrantMap.value.get(client.id)
+  const existingMap = extAccountMap.value
+  const currentExtAccounts = currentExt ? [...currentExt.accounts] : []
   formModal.editingId = client.id
+  formModal.tab = initialTab
   formModal.name = client.name
   formModal.kind = client.kind
   formModal.permissions = [...client.permissions]
   formModal.mode = client.mode
   formModal.accounts = [...client.accounts]
   formModal.accountQuery = ''
+  formModal.extAccounts = currentExtAccounts
+  formModal.extInitialOfflineIds = currentExtAccounts.filter(
+    (id) => !existingMap.has(id)
+  )
+  formModal.extPermissions = currentExt
+    ? currentExt.permissions.filter((p): p is ExternalPermission =>
+        VALID_EXTERNAL_PERMS.has(p)
+      )
+    : []
+  formModal.extQuery = ''
+  formModal.extRegion = 'all'
   formModal.open = true
 }
 
@@ -125,23 +337,77 @@ const filteredSelectableAccounts = computed(() => {
   )
 })
 
+const modalOfflineExtIds = computed(() => {
+  const existing = extAccountMap.value
+  const set = new Set<string>(
+    formModal.extInitialOfflineIds.filter((id) => !existing.has(id))
+  )
+  for (const id of formModal.extAccounts) {
+    if (!existing.has(id)) set.add(id)
+  }
+  return Array.from(set)
+})
+
+const filteredSelectableExtAccounts = computed(() => {
+  const q = formModal.extQuery.trim().toLowerCase()
+  return extAccounts.value.filter((acc) => {
+    if (
+      formModal.extRegion !== 'all' &&
+      regionOfId(acc.id).key !== formModal.extRegion
+    ) {
+      return false
+    }
+    if (!q) return true
+    return (
+      acc.email.toLowerCase().includes(q) ||
+      acc.name.toLowerCase().includes(q) ||
+      acc.id.toLowerCase().includes(q)
+    )
+  })
+})
+
 function togglePermission(key: string) {
   const idx = formModal.permissions.indexOf(key)
-  if (idx >= 0) {
-    formModal.permissions.splice(idx, 1)
-  } else {
-    formModal.permissions.push(key)
-  }
+  if (idx >= 0) formModal.permissions.splice(idx, 1)
+  else formModal.permissions.push(key)
 }
 
 function toggleAccount(id: number) {
   const idx = formModal.accounts.indexOf(id)
-  if (idx >= 0) {
-    formModal.accounts.splice(idx, 1)
-  } else {
-    formModal.accounts.push(id)
-  }
+  if (idx >= 0) formModal.accounts.splice(idx, 1)
+  else formModal.accounts.push(id)
 }
+
+function toggleExtAccount(id: string) {
+  const idx = formModal.extAccounts.indexOf(id)
+  if (idx >= 0) formModal.extAccounts.splice(idx, 1)
+  else formModal.extAccounts.push(id)
+}
+
+function toggleExtPermission(key: ExternalPermission) {
+  const idx = formModal.extPermissions.indexOf(key)
+  if (idx >= 0) formModal.extPermissions.splice(idx, 1)
+  else formModal.extPermissions.push(key)
+}
+
+function selectAllVisibleExtAccounts() {
+  const set = new Set(formModal.extAccounts)
+  for (const acc of filteredSelectableExtAccounts.value) {
+    set.add(acc.id)
+  }
+  formModal.extAccounts = Array.from(set)
+}
+
+function clearExtSelection() {
+  formModal.extAccounts = []
+  formModal.extPermissions = []
+}
+
+const extHalfConfigured = computed(
+  () =>
+    (formModal.extAccounts.length > 0 && formModal.extPermissions.length === 0) ||
+    (formModal.extAccounts.length === 0 && formModal.extPermissions.length > 0)
+)
 
 // One-time Token Reveal Modal
 const tokenModal = reactive<{
@@ -186,40 +452,94 @@ async function submitClientForm() {
     toast.warning('请输入客户端名称')
     return
   }
-  if (formModal.permissions.length === 0) {
-    toast.warning('请至少勾选一项权限')
+  if (extHalfConfigured.value) {
+    formModal.tab = 'external'
+    toast.warning('第三方邮箱请同时勾选账号与权限，或点击清空')
     return
   }
-  if (formModal.mode === 'selected' && formModal.accounts.length === 0) {
-    toast.warning('当前为「指定邮箱」模式，请至少勾选一个邮箱')
+  if (
+    formModal.permissions.length > 0 &&
+    formModal.mode === 'selected' &&
+    formModal.accounts.length === 0
+  ) {
+    formModal.tab = 'cloud'
+    toast.warning('指定邮箱模式下请至少勾选一个自建邮箱')
     return
   }
+  if (
+    formModal.permissions.length === 0 &&
+    formModal.extAccounts.length === 0
+  ) {
+    toast.warning('请至少授予自建邮箱或第三方邮箱权限')
+    return
+  }
+
+  const cleanExtAccounts = [...new Set(formModal.extAccounts)]
+  const cleanExtPerms = [
+    ...new Set(
+      formModal.extPermissions.filter((p) => VALID_EXTERNAL_PERMS.has(p))
+    )
+  ]
+  const effectiveMode: AccessMode =
+    formModal.permissions.length === 0 ? 'selected' : formModal.mode
+  const accountsPayload =
+    effectiveMode !== 'all' && formModal.permissions.length > 0
+      ? [...formModal.accounts]
+      : []
 
   formModal.submitting = true
   try {
-    const accountsPayload =
-      formModal.mode !== 'all' ? [...formModal.accounts] : []
-
     if (formModal.editingId) {
-      await postUpdateClient({
-        id: formModal.editingId,
-        permissions: [...formModal.permissions],
-        mode: formModal.mode,
-        accounts: accountsPayload
-      })
+      const clientId = formModal.editingId
+      const existingClient = props.state.clients.find((c) => c.id === clientId)
+      const existingCloudAccounts =
+        existingClient && existingClient.mode !== 'all'
+          ? existingClient.accounts
+          : []
+      const cloudChanged =
+        !existingClient ||
+        existingClient.mode !== effectiveMode ||
+        !sameStringSet(existingClient.permissions, formModal.permissions) ||
+        !sameNumberSet(existingCloudAccounts, accountsPayload)
+
+      const existingExt = extGrantMap.value.get(clientId)
+      const prevExtAcc = existingExt ? existingExt.accounts : []
+      const prevExtPerm = existingExt ? existingExt.permissions : []
+      const extChanged =
+        !sameStringSet(prevExtAcc, cleanExtAccounts) ||
+        !sameStringSet(prevExtPerm, cleanExtPerms)
+
+      if (cloudChanged) {
+        await postUpdateClient({
+          id: clientId,
+          permissions: [...formModal.permissions],
+          mode: effectiveMode,
+          accounts: accountsPayload
+        })
+      }
+      if (extChanged) {
+        await postExternalGrant({
+          clientId,
+          accounts: cleanExtAccounts,
+          permissions: cleanExtPerms
+        })
+        applyLocalExtGrant(clientId, cleanExtAccounts, cleanExtPerms)
+      }
+
       formModal.open = false
-      toast.success('客户端授权已更新')
-      await emit('refresh')
+      toast.success('客户端授权已保存')
+      if (cloudChanged) await emit('refresh')
+      if (extChanged) void loadExternal(false)
     } else {
       const createdName = formModal.name.trim()
       const res = await postCreateClient({
         name: createdName,
         permissions: [...formModal.permissions],
-        mode: formModal.mode,
+        mode: effectiveMode,
         accounts: accountsPayload
       })
       formModal.open = false
-      toast.success(`已创建客户端「${createdName}」`)
+
       if (res.token) {
         tokenModal.clientName = createdName
         tokenModal.token = res.token
@@ -227,10 +547,30 @@ async function submitClientForm() {
         tokenModal.copiedHeader = false
         tokenModal.open = true
       }
+
+      if (cleanExtAccounts.length > 0 && cleanExtPerms.length > 0 && res.id) {
+        try {
+          await postExternalGrant({
+            clientId: res.id,
+            accounts: cleanExtAccounts,
+            permissions: cleanExtPerms
+          })
+          applyLocalExtGrant(res.id, cleanExtAccounts, cleanExtPerms)
+          void loadExternal(false)
+        } catch (extErr) {
+          const msg =
+            extErr instanceof ApiError
+              ? extErr.message
+              : '第三方邮箱授权保存失败，请稍后编辑重试'
+          toast.warning(`令牌已创建，但${msg}`)
+        }
+      }
+
+      toast.success(`已创建客户端「${createdName}」`)
       await emit('refresh')
     }
   } catch (err) {
-    handleError(err, formModal.editingId ? '更新客户端失败' : '创建客户端失败')
+    handleError(err, formModal.editingId ? '保存客户端授权失败' : '创建客户端失败')
   } finally {
     formModal.submitting = false
   }
@@ -256,8 +596,10 @@ async function confirmRevoke() {
   if (!revokeModal.client) return
   revokeModal.submitting = true
   try {
-    await postRevokeClient(revokeModal.client.id)
+    const id = revokeModal.client.id
     const name = revokeModal.client.name
+    await postRevokeClient(id)
+    applyLocalExtGrant(id, [], [])
     revokeModal.open = false
     toast.success(`已吊销客户端「${name}」`)
     await emit('refresh')
@@ -281,10 +623,33 @@ async function confirmRevoke() {
           <ShieldCheck v-else :size="12" />
           {{
             state.settings.allowDelete
-              ? '全局删除已开启：拥有 delete 权限的客户端可删除非主邮箱'
-              : '全局删除已关闭：所有客户端均无法执行删除操作'
+              ? '全局删除：已开启'
+              : '全局删除：已关闭'
           }}
         </span>
+
+        <span
+          v-if="extRequestError || extErrors.length > 0"
+          class="badge badge-warning"
+        >
+          <WifiOff :size="12" />
+          <span>第三方站点部分离线</span>
+        </span>
+        <span v-else-if="extLoaded && extConfigured" class="badge">
+          <Globe :size="12" />
+          <span>外部邮箱 {{ extAccounts.length }} 个</span>
+        </span>
+
+        <button
+          v-if="extRequestError || extErrors.length > 0"
+          type="button"
+          class="btn btn-ghost btn-sm"
+          :disabled="extLoading"
+          @click="loadExternal(true)"
+        >
+          <RefreshCw :size="12" :class="{ spin: extLoading }" />
+          <span>重试同步</span>
+        </button>
       </div>
 
       <button type="button" class="btn btn-primary" @click="openCreateClient">
@@ -298,9 +663,9 @@ async function confirmRevoke() {
         <div class="empty-state-icon">
           <KeyRound :size="18" />
         </div>
-        <div class="empty-state-title">尚未授权任何客户端</div>
+        <div class="empty-state-title">暂无已授权客户端</div>
         <div class="empty-state-desc">
-          可点击「新建客户端令牌」签发最小权限 Bearer 令牌，或由支持 OAuth 的 MCP 客户端发起授权。
+          支持新建 Bearer 访问令牌或通过 OAuth 授权连接，统一管理自建与第三方邮箱权限。
         </div>
       </div>
 
@@ -315,6 +680,13 @@ async function confirmRevoke() {
               <span class="client-name">{{ client.name }}</span>
               <span class="badge">{{ kindLabel(client.kind) }}</span>
               <span
+                v-if="client.permissions.length === 0"
+                class="badge"
+              >
+                自建：无权限
+              </span>
+              <span
+                v-else
                 class="badge"
                 :class="
                   client.mode === 'all'
@@ -325,63 +697,103 @@ async function confirmRevoke() {
                 "
                 :title="ACCESS_MODE_META[client.mode]?.desc"
               >
-                {{ ACCESS_MODE_META[client.mode]?.short || client.mode }}
+                自建：{{ ACCESS_MODE_META[client.mode]?.short || client.mode }}
               </span>
+
+              <span
+                v-if="hasActiveExtGrant(extGrantMap.get(client.id))"
+                class="badge badge-info"
+              >
+                第三方：已授权 {{ extGrantMap.get(client.id)!.accounts.length }} 个
+              </span>
+              <span
+                v-else-if="hasAnyExtGrant(extGrantMap.get(client.id))"
+                class="badge badge-warning"
+              >
+                第三方：未生效
+              </span>
+              <span v-else class="badge">第三方：未授权</span>
             </div>
 
-            <div class="client-perms">
-              <span
-                v-for="perm in client.permissions"
-                :key="perm"
-                class="badge"
-                :class="
-                  perm === 'delete'
-                    ? state.settings.allowDelete
-                      ? 'badge-danger'
-                      : 'badge-warning'
-                    : ''
-                "
-                :title="
-                  perm === 'delete' && !state.settings.allowDelete
-                    ? '已授予 delete，但全局删除开关当前关闭，不会生效'
-                    : PERMISSION_MAP[perm]?.desc
-                "
-              >
-                <span class="mono">{{ perm }}</span>
-                <span>{{ PERMISSION_MAP[perm]?.label || perm }}</span>
+            <!-- Cloud Mail scope details -->
+            <div v-if="client.permissions.length > 0" class="scope-line">
+              <span class="scope-tag">自建</span>
+              <div class="client-perms">
                 <span
-                  v-if="perm === 'delete' && !state.settings.allowDelete"
-                  class="perm-muted-tag"
+                  v-for="perm in client.permissions"
+                  :key="perm"
+                  class="badge"
+                  :class="
+                    perm === 'delete'
+                      ? state.settings.allowDelete
+                        ? 'badge-danger'
+                        : 'badge-warning'
+                      : ''
+                  "
+                  :title="PERMISSION_MAP[perm]?.desc"
                 >
-                  (全局关闭)
+                  <span class="mono">{{ perm }}</span>
+                  <span>{{ PERMISSION_MAP[perm]?.label || perm }}</span>
                 </span>
-              </span>
+                <span
+                  v-if="
+                    (client.mode === 'selected' || client.mode === 'managed') &&
+                    client.accounts.length > 0
+                  "
+                  class="scope-accounts mono"
+                >
+                  {{
+                    client.accounts
+                      .slice(0, 3)
+                      .map(accountEmailById)
+                      .join('、')
+                  }}<template v-if="client.accounts.length > 3">
+                    等 {{ client.accounts.length }} 个
+                  </template>
+                </span>
+              </div>
+            </div>
+
+            <!-- External DaMail scope details -->
+            <div
+              v-if="hasAnyExtGrant(extGrantMap.get(client.id))"
+              class="scope-line"
+            >
+              <span class="scope-tag">第三方</span>
+              <div class="client-perms">
+                <span
+                  v-for="perm in extGrantMap.get(client.id)!.permissions"
+                  :key="`ext-${perm}`"
+                  class="badge badge-accent"
+                  :title="EXTERNAL_PERMISSION_MAP[perm]?.desc"
+                >
+                  <span class="mono">{{ perm }}</span>
+                  <span>{{ EXTERNAL_PERMISSION_MAP[perm]?.label || perm }}</span>
+                </span>
+                <span
+                  v-for="accId in extGrantMap.get(client.id)!.accounts.slice(0, 4)"
+                  :key="accId"
+                  class="badge"
+                  :class="extAccountMap.has(accId) ? '' : 'badge-warning'"
+                >
+                  <span>{{ regionOfId(accId).label }}</span>
+                  <span class="mono">
+                    {{ extAccountMap.get(accId)?.email || accId }}
+                  </span>
+                </span>
+                <span
+                  v-if="extGrantMap.get(client.id)!.accounts.length > 4"
+                  class="scope-accounts"
+                >
+                  等 {{ extGrantMap.get(client.id)!.accounts.length }} 个
+                </span>
+              </div>
             </div>
 
             <div class="client-meta">
               <span class="num">创建于 {{ formatDateTime(client.created) }}</span>
               <span class="meta-sep">·</span>
               <span class="mono">ID: {{ client.id }}</span>
-              <template v-if="client.mode === 'selected' || (client.mode === 'managed' && client.accounts.length)">
-                <span class="meta-sep">·</span>
-                <span>
-                  授权邮箱（{{ client.accounts.length }}）：
-                  <template v-if="client.accounts.length > 0">
-                    <span class="mono">
-                      {{
-                        client.accounts
-                          .slice(0, 3)
-                          .map(accountEmailById)
-                          .join('、')
-                      }}
-                    </span>
-                    <span v-if="client.accounts.length > 3">
-                      等 {{ client.accounts.length }} 个
-                    </span>
-                  </template>
-                  <template v-else>未指定</template>
-                </span>
-              </template>
             </div>
           </div>
 
@@ -389,10 +801,18 @@ async function confirmRevoke() {
             <button
               type="button"
               class="btn btn-sm"
-              @click="openEditClient(client)"
+              @click="openEditClient(client, 'cloud')"
             >
               <Pencil :size="13" />
               <span>编辑权限</span>
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm"
+              @click="openEditClient(client, 'external')"
+            >
+              <Globe :size="13" />
+              <span>第三方授权</span>
             </button>
             <button
               type="button"
@@ -407,16 +827,17 @@ async function confirmRevoke() {
       </div>
     </div>
 
-    <!-- Create / Edit Client Modal -->
+    <!-- Unified Create / Edit Client Modal -->
     <BaseModal
       :open="formModal.open"
-      :title="formModal.editingId ? '编辑客户端权限' : '新建客户端令牌'"
+      :title="formModal.editingId ? '客户端授权设置' : '新建客户端令牌'"
       :subtitle="
         formModal.editingId
           ? `${formModal.name}（${kindLabel(formModal.kind)}）`
-          : '创建后将生成仅显示一次的 Bearer 访问令牌，建议遵循最小权限原则'
+          : '令牌仅生成时显示一次，可同时配置自建与第三方邮箱权限'
       "
       width="lg"
+      :closable="!formModal.submitting"
       @close="formModal.open = false"
     >
       <form
@@ -432,109 +853,325 @@ async function confirmRevoke() {
             type="text"
             class="input"
             required
-            placeholder="例如：Cursor 本地助手、自动化脚本"
+            placeholder="例如：Codex、Gemini、手机客户端"
           />
         </div>
 
-        <div class="field">
-          <label class="field-label">功能权限</label>
-          <div class="perm-grid">
-            <label
-              v-for="item in PERMISSION_LIST"
-              :key="item.key"
-              class="perm-option"
-              :class="{
-                checked: formModal.permissions.includes(item.key),
-                danger: item.danger
-              }"
-            >
-              <input
-                type="checkbox"
-                :checked="formModal.permissions.includes(item.key)"
-                @change="togglePermission(item.key)"
-              />
-              <div class="perm-text">
-                <div class="perm-head">
-                  <span class="perm-label">{{ item.label }}</span>
-                  <code class="mono perm-code">{{ item.key }}</code>
+        <div class="segmented scope-tabs" role="tablist" aria-label="授权范围类型">
+          <button
+            type="button"
+            class="segmented-btn"
+            :class="{ active: formModal.tab === 'cloud' }"
+            @click="formModal.tab = 'cloud'"
+          >
+            <Inbox :size="14" />
+            <span>自建邮箱</span>
+            <span class="segmented-count">
+              {{
+                formModal.permissions.length > 0
+                  ? `${formModal.permissions.length} 项权限`
+                  : '未启用'
+              }}
+            </span>
+          </button>
+          <button
+            type="button"
+            class="segmented-btn"
+            :class="{ active: formModal.tab === 'external' }"
+            @click="formModal.tab = 'external'"
+          >
+            <Globe :size="14" />
+            <span>第三方邮箱</span>
+            <span class="segmented-count">
+              {{
+                formModal.extAccounts.length > 0
+                  ? `${formModal.extAccounts.length} 个账号`
+                  : '未授权'
+              }}
+            </span>
+          </button>
+        </div>
+
+        <!-- TAB 1: Cloud Mail -->
+        <template v-if="formModal.tab === 'cloud'">
+          <div class="field">
+            <div class="selected-head">
+              <label class="field-label">功能权限</label>
+              <button
+                v-if="formModal.permissions.length > 0"
+                type="button"
+                class="btn btn-ghost btn-sm"
+                @click="formModal.permissions = []"
+              >
+                清空自建权限
+              </button>
+            </div>
+            <div class="perm-grid">
+              <label
+                v-for="item in PERMISSION_LIST"
+                :key="item.key"
+                class="perm-option"
+                :class="{
+                  checked: formModal.permissions.includes(item.key),
+                  danger: item.danger
+                }"
+              >
+                <input
+                  type="checkbox"
+                  :checked="formModal.permissions.includes(item.key)"
+                  @change="togglePermission(item.key)"
+                />
+                <div class="perm-text">
+                  <div class="perm-head">
+                    <span class="perm-label">{{ item.label }}</span>
+                    <code class="mono perm-code">{{ item.key }}</code>
+                  </div>
+                  <div class="perm-desc">{{ item.desc }}</div>
                 </div>
-                <div class="perm-desc">{{ item.desc }}</div>
+              </label>
+            </div>
+
+            <div
+              v-if="
+                formModal.permissions.includes('delete') &&
+                !state.settings.allowDelete
+              "
+              class="callout callout-warning"
+            >
+              <AlertTriangle :size="16" class="callout-icon" />
+              <div>
+                全局删除开关当前关闭，需在「系统设置」开启后 delete 权限才会生效。
               </div>
-            </label>
+            </div>
+          </div>
+
+          <div v-if="formModal.permissions.length > 0" class="field">
+            <label class="field-label">自建邮箱范围</label>
+            <div class="mode-list">
+              <label
+                v-for="modeKey in (['managed', 'selected', 'all'] as AccessMode[])"
+                :key="modeKey"
+                class="mode-option"
+                :class="{ checked: formModal.mode === modeKey }"
+              >
+                <input
+                  v-model="formModal.mode"
+                  type="radio"
+                  name="client-access-mode"
+                  :value="modeKey"
+                />
+                <div>
+                  <div class="mode-label">{{ ACCESS_MODE_META[modeKey].label }}</div>
+                  <div class="mode-desc">{{ ACCESS_MODE_META[modeKey].desc }}</div>
+                </div>
+              </label>
+            </div>
           </div>
 
           <div
-            v-if="
-              formModal.permissions.includes('delete') &&
-              !state.settings.allowDelete
-            "
-            class="callout callout-warning"
+            v-if="formModal.permissions.length > 0 && formModal.mode !== 'all'"
+            class="field"
           >
-            <AlertTriangle :size="16" class="callout-icon" />
-            <div>
-              当前全局删除开关处于关闭状态。即使勾选 <code>delete</code>，仍需在「设置」中开启全局删除后才会真正允许删除非主邮箱。
+            <div class="selected-head">
+              <label class="field-label">
+                勾选自建邮箱（已选 {{ formModal.accounts.length }} 个）
+              </label>
+              <input
+                v-model="formModal.accountQuery"
+                type="search"
+                class="input input-compact"
+                placeholder="筛选自建邮箱..."
+              />
+            </div>
+
+            <div v-if="state.accounts.length === 0" class="callout">
+              暂无可选邮箱，可先在「自建邮箱」页面创建。
+            </div>
+
+            <div v-else class="account-picker">
+              <label
+                v-for="acc in filteredSelectableAccounts"
+                :key="acc.id"
+                class="account-check-row"
+              >
+                <input
+                  type="checkbox"
+                  :checked="formModal.accounts.includes(acc.id)"
+                  @change="toggleAccount(acc.id)"
+                />
+                <span class="mono truncate">{{ acc.email }}</span>
+                <span v-if="acc.primary" class="badge badge-accent">主账号</span>
+                <span v-else-if="acc.managed" class="badge badge-success">托管</span>
+                <span v-if="acc.group" class="badge">{{ acc.group }}</span>
+              </label>
             </div>
           </div>
-        </div>
+        </template>
 
-        <div class="field">
-          <label class="field-label">邮箱访问范围（仅原 Cloud Mail）</label>
-          <div class="mode-list">
-            <label
-              v-for="modeKey in (['managed', 'selected', 'all'] as AccessMode[])"
-              :key="modeKey"
-              class="mode-option"
-              :class="{ checked: formModal.mode === modeKey }"
-            >
-              <input
-                v-model="formModal.mode"
-                type="radio"
-                name="client-access-mode"
-                :value="modeKey"
-              />
-              <div>
-                <div class="mode-label">{{ ACCESS_MODE_META[modeKey].label }}</div>
-                <div class="mode-desc">{{ ACCESS_MODE_META[modeKey].desc }}</div>
+        <!-- TAB 2: External DaMail -->
+        <template v-else>
+          <div class="field">
+            <div class="selected-head">
+              <label class="field-label">
+                外部邮箱账号（已选 {{ formModal.extAccounts.length }} 个）
+              </label>
+              <div class="picker-tools">
+                <button
+                  v-if="filteredSelectableExtAccounts.length > 0"
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  @click="selectAllVisibleExtAccounts"
+                >
+                  全选当前
+                </button>
+                <button
+                  v-if="
+                    formModal.extAccounts.length > 0 ||
+                    formModal.extPermissions.length > 0
+                  "
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  @click="clearExtSelection"
+                >
+                  清空第三方授权
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  :disabled="extLoading"
+                  @click="loadExternal(true)"
+                >
+                  <RefreshCw :size="12" :class="{ spin: extLoading }" />
+                  <span>刷新</span>
+                </button>
               </div>
-            </label>
-          </div>
-        </div>
+            </div>
 
-        <div v-if="formModal.mode !== 'all'" class="field">
-          <div class="selected-head">
-            <label class="field-label">
-              选择可访问的邮箱（已选 {{ formModal.accounts.length }} 个）
-            </label>
-            <input
-              v-model="formModal.accountQuery"
-              type="search"
-              class="input input-compact"
-              placeholder="筛选邮箱..."
-            />
-          </div>
-
-          <div v-if="state.accounts.length === 0" class="callout">
-            暂无可选邮箱，请先在「邮箱管理」中创建邮箱。
-          </div>
-
-          <div v-else class="account-picker">
-            <label
-              v-for="acc in filteredSelectableAccounts"
-              :key="acc.id"
-              class="account-check-row"
-            >
+            <div v-if="extAccounts.length > 0" class="modal-filter-row">
               <input
-                type="checkbox"
-                :checked="formModal.accounts.includes(acc.id)"
-                @change="toggleAccount(acc.id)"
+                v-model="formModal.extQuery"
+                type="search"
+                class="input input-compact modal-search"
+                placeholder="筛选外部邮箱或名称..."
               />
-              <span class="mono truncate">{{ acc.email }}</span>
-              <span v-if="acc.primary" class="badge badge-accent">主账号</span>
-              <span v-else-if="acc.managed" class="badge badge-success">托管</span>
-              <span v-if="acc.group" class="badge">{{ acc.group }}</span>
-            </label>
+              <div class="segmented">
+                <button
+                  type="button"
+                  class="segmented-btn"
+                  :class="{ active: formModal.extRegion === 'all' }"
+                  @click="formModal.extRegion = 'all'"
+                >
+                  全部
+                </button>
+                <button
+                  type="button"
+                  class="segmented-btn"
+                  :class="{ active: formModal.extRegion === 'cn' }"
+                  @click="formModal.extRegion = 'cn'"
+                >
+                  国内
+                </button>
+                <button
+                  type="button"
+                  class="segmented-btn"
+                  :class="{ active: formModal.extRegion === 'global' }"
+                  @click="formModal.extRegion = 'global'"
+                >
+                  国外
+                </button>
+              </div>
+            </div>
+
+            <div
+              v-if="extLoading && !extLoaded"
+              class="callout"
+            >
+              <Loader2 :size="15" class="spin callout-icon" />
+              <span>正在加载第三方邮箱列表...</span>
+            </div>
+
+            <div
+              v-else-if="
+                extAccounts.length === 0 && modalOfflineExtIds.length === 0
+              "
+              class="callout"
+            >
+              {{
+                extErrors.length > 0 || extRequestError
+                  ? '外部邮箱站点当前不可达，暂无法拉取在线列表。'
+                  : '暂无外部邮箱账号，请先在国内或国外 DaMail 站点添加邮箱。'
+              }}
+            </div>
+
+            <div v-else class="account-picker">
+              <label
+                v-for="offId in modalOfflineExtIds"
+                :key="offId"
+                class="account-check-row"
+              >
+                <input
+                  type="checkbox"
+                  :checked="formModal.extAccounts.includes(offId)"
+                  @change="toggleExtAccount(offId)"
+                />
+                <span class="badge" :class="regionOfId(offId).badgeClass">
+                  {{ regionOfId(offId).label }}
+                </span>
+                <span class="mono truncate">{{ offId }}</span>
+                <span class="badge badge-warning">离线</span>
+              </label>
+
+              <label
+                v-for="acc in filteredSelectableExtAccounts"
+                :key="acc.id"
+                class="account-check-row"
+              >
+                <input
+                  type="checkbox"
+                  :checked="formModal.extAccounts.includes(acc.id)"
+                  @change="toggleExtAccount(acc.id)"
+                />
+                <span class="badge" :class="regionOfId(acc.id).badgeClass">
+                  {{ regionOfId(acc.id).label }}
+                </span>
+                <span class="mono truncate ext-email">{{ acc.email }}</span>
+                <span v-if="acc.name" class="muted-small truncate">
+                  {{ acc.name }}
+                </span>
+                <span v-if="acc.unread > 0" class="badge badge-info num">
+                  {{ acc.unread }}
+                </span>
+              </label>
+            </div>
           </div>
-        </div>
+
+          <div class="field">
+            <label class="field-label">
+              第三方邮箱权限（不支持直接发信与删除）
+            </label>
+            <div class="perm-grid">
+              <label
+                v-for="item in EXTERNAL_PERMISSION_LIST"
+                :key="item.key"
+                class="perm-option"
+                :class="{ checked: formModal.extPermissions.includes(item.key) }"
+              >
+                <input
+                  type="checkbox"
+                  :checked="formModal.extPermissions.includes(item.key)"
+                  @change="toggleExtPermission(item.key)"
+                />
+                <div class="perm-text">
+                  <div class="perm-head">
+                    <span class="perm-label">{{ item.label }}</span>
+                    <code class="mono perm-code">{{ item.key }}</code>
+                  </div>
+                  <div class="perm-desc">{{ item.desc }}</div>
+                </div>
+              </label>
+            </div>
+          </div>
+        </template>
       </form>
 
       <template #footer>
@@ -558,7 +1195,7 @@ async function confirmRevoke() {
               formModal.submitting
                 ? '提交中...'
                 : formModal.editingId
-                  ? '保存更改'
+                  ? '保存授权'
                   : '生成令牌'
             }}
           </span>
@@ -577,7 +1214,7 @@ async function confirmRevoke() {
       <div class="callout callout-warning">
         <AlertTriangle :size="17" class="callout-icon" />
         <div>
-          <strong>此访问令牌仅展示一次</strong>，关闭窗口后服务端不会再次明文返回。请立即复制并妥善保存在你的客户端配置中。
+          <strong>此访问令牌仅显示一次</strong>，请立即复制并妥善保存。
         </div>
       </div>
 
@@ -634,7 +1271,7 @@ async function confirmRevoke() {
       <div class="callout callout-danger">
         <AlertTriangle :size="17" class="callout-icon" />
         <div>
-          确定要吊销客户端 <strong>{{ revokeModal.client?.name }}</strong> 吗？吊销后其令牌或 OAuth 凭证会立即失效，无法再访问任何邮箱数据。
+          确定吊销客户端 <strong>{{ revokeModal.client?.name }}</strong> 吗？其令牌、自建与第三方邮箱授权将立即全部失效。
         </div>
       </div>
 
@@ -705,7 +1342,7 @@ async function confirmRevoke() {
 .client-title-line {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
 }
 
@@ -715,16 +1352,31 @@ async function confirmRevoke() {
   color: var(--text-primary);
 }
 
+.scope-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.scope-tag {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  min-width: 38px;
+  padding-top: 3px;
+  flex-shrink: 0;
+}
+
+.scope-accounts {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
 .client-perms {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-}
-
-.perm-muted-tag {
-  font-size: 10.5px;
-  opacity: 0.85;
 }
 
 .client-meta {
@@ -744,13 +1396,25 @@ async function confirmRevoke() {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
   flex-shrink: 0;
 }
 
 .modal-form {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 15px;
+}
+
+.scope-tabs {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.scope-tabs .segmented-btn {
+  justify-content: center;
+  padding: 7px 10px;
 }
 
 .perm-text {
@@ -831,6 +1495,26 @@ async function confirmRevoke() {
   flex-wrap: wrap;
 }
 
+.picker-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.modal-filter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.modal-search {
+  flex: 1;
+  min-width: 160px;
+}
+
 .input-compact {
   height: 30px;
   width: 190px;
@@ -838,7 +1522,7 @@ async function confirmRevoke() {
 }
 
 .account-picker {
-  max-height: 190px;
+  max-height: 195px;
   overflow-y: auto;
   border: 1px solid var(--border-subtle);
   border-radius: 9px;
@@ -868,6 +1552,17 @@ async function confirmRevoke() {
   flex-shrink: 0;
 }
 
+.ext-email {
+  flex: 1;
+  min-width: 0;
+}
+
+.muted-small {
+  font-size: 12px;
+  color: var(--text-muted);
+  max-width: 120px;
+}
+
 .token-box {
   padding: 12px 14px;
   border-radius: 9px;
@@ -884,5 +1579,14 @@ async function confirmRevoke() {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+@media (max-width: 560px) {
+  .scope-tabs {
+    grid-template-columns: 1fr;
+  }
+  .input-compact {
+    width: 100%;
+  }
 }
 </style>
