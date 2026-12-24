@@ -14,7 +14,12 @@ export async function smoke(query){
     const r=await request(method,params)
     assert.equal(r.status,200,method+' returned HTTP '+r.status)
     const data=await r.json()
-    assert(!data.error && data.result && !data.result.isError,method+' failed')
+    if(data.error || !data.result || data.result.isError){
+      const msg=String(data.error?.message??data.result?.content?.[0]?.text??'')
+      const reason=msg.match(/请求失败 \(\d{3}\)|未授权|超时|连接失败|重定向|格式异常|格式无效|参数无效|未配置|Invalid arguments|not found|Too many subrequests|Too many API requests/i)?.[0]??'unknown'
+      const region=params?.arguments?.accountId?.split(':')[0]
+      throw Error([params?.name??method,region,reason,Number.isInteger(data.error?.code)?data.error.code:''].filter(Boolean).join(' '))
+    }
     return data.result
   }
   const policy=JSON.stringify({permissions:['read'],mode:'selected',accounts:[]})

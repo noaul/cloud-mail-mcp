@@ -5,7 +5,19 @@ import { createHash } from 'node:crypto'
 import { verifyRest } from './verify-rest.mjs'
 const base='https://mails.uov.me'
 const mf=new Miniflare(convertV4MiniflareOptions({workers:[
-  {name:'gateway',modules:true,scriptPath:'dist/worker.mjs',compatibilityDate:'2026-12-01',compatibilityFlags:['nodejs_compat','global_fetch_strictly_public'],d1Databases:['DB'],kvNamespaces:['OAUTH_KV'],serviceBindings:{MAIL:{name:'mail',entrypoint:'Bridge'}}},
+  {name:'gateway',modules:true,scriptPath:'dist/worker.mjs',compatibilityDate:'2026-12-01',compatibilityFlags:['nodejs_compat','global_fetch_strictly_public'],d1Databases:['DB'],kvNamespaces:['OAUTH_KV'],serviceBindings:{MAIL:{name:'mail',entrypoint:'Bridge'}},
+    bindings:{DAMAIL_CN_KEY:'test-cn',DAMAIL_GLOBAL_KEY:'test-global'},
+    outboundService:async req=>{
+      const url=new URL(req.url)
+      const cn=url.hostname==='damail.uov.me'
+      assert(cn||url.hostname==='dmails.uov.me')
+      assert.equal(req.headers.get('Authorization'),cn?'Bearer test-cn':'Bearer test-global')
+      if(url.pathname==='/api/v1/accounts')return Response.json([{id:1,email:'box@example.org'}])
+      assert.equal(url.pathname,'/api/v1/messages')
+      assert.equal(url.searchParams.get('account'),'1')
+      assert.equal(url.searchParams.get('q'),'integration-check')
+      return Response.json({items:[{accountId:1,id:cn?3:7,subject:'Test'}]})
+    }},
   {name:'mail',modules:true,compatibilityDate:'2026-12-01',script:`
   import {WorkerEntrypoint} from 'cloudflare:workers';
   const deliveries=new Set()
@@ -93,6 +105,17 @@ try{
   assert(createProps.pattern && createProps.startsWith)
   const tool=async(name,args)=> (await mcp(token,'tools/call',{name,arguments:args})).result
   const ok=async(name,args)=>{const r=await tool(name,args);assert.ok(!r.isError,r.content[0].text);return JSON.parse(r.content[0].text)}
+  const grantExternal=accounts=>json('/api/externalGrant',{clientId:id,accounts,permissions:['read']})
+  await grantExternal(['cn:1','global:1'])
+  assert.equal((await ok('external_inbox_list',{})).accounts.length,2)
+  const search=accountId=>ok('external_email_search',{accountId,query:'integration-check',limit:1})
+  assert.equal((await search('cn:1')).items[0].id,3)
+  assert.equal((await search('global:1')).items[0].id,7)
+  await grantExternal(['cn:1'])
+  assert.equal((await tool('external_email_search',{accountId:'global:1'})).isError,true)
+  await grantExternal([])
+  assert.equal((await mcp(token,'tools/list')).result.tools.length,11)
+  console.log('PASS scoped regional DaMail search, account isolation and revocation')
   assert.deepEqual((await ok('inbox_list',{})).map(a=>a.id),[5])
   assert.equal((await ok('inbox_create',{prefix:'new'})).id,2)
   assert.equal((await ok('inbox_list',{})).length,2)
