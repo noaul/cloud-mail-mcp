@@ -95,6 +95,8 @@ function handleBackdrop() {
   inset: 0;
   z-index: 60;
   background: var(--backdrop);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -105,12 +107,26 @@ function handleBackdrop() {
   width: 100%;
   max-height: min(88vh, 760px);
   background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
   box-shadow: var(--shadow-lg);
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  animation: modal-pop 0.18s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes modal-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal-panel {
+    animation: none;
+  }
 }
 
 .modal-sm {
@@ -126,8 +142,7 @@ function handleBackdrop() {
 }
 
 .modal-header {
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 18px 22px 12px;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -136,7 +151,7 @@ function handleBackdrop() {
 
 .modal-title {
   margin: 0;
-  font-size: 15.5px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -148,7 +163,7 @@ function handleBackdrop() {
 }
 
 .modal-body {
-  padding: 18px 20px;
+  padding: 8px 22px 18px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -156,9 +171,8 @@ function handleBackdrop() {
 }
 
 .modal-footer {
-  padding: 14px 20px;
+  padding: 12px 22px 16px;
   border-top: 1px solid var(--border-subtle);
-  background: var(--bg-subtle);
   display: flex;
   align-items: center;
   justify-content: flex-end;

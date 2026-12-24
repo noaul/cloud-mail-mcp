@@ -1,98 +1,182 @@
+/* DaMail-aligned visual design system for Mail Hub MCP */
 :root,
 [data-theme='light'] {
-  --bg-canvas: #f5f6f8;
+  --mh-accent: #1677ff;
+
+  --bg-canvas: #f0f4fa;
   --bg-surface: #ffffff;
-  --bg-subtle: #f8f9fb;
-  --bg-muted: #eef0f4;
-  --bg-hover: #f1f4f9;
-  --bg-active: #e8effc;
+  --bg-subtle: #f7f8fa;
+  --bg-muted: #eff2f6;
+  --bg-hover: rgba(17, 24, 39, 0.045);
+  --bg-active: color-mix(in srgb, var(--mh-accent) 10%, #ffffff);
 
-  --border-subtle: #e6e8ee;
-  --border-default: #d6dae3;
-  --border-strong: #bcc3d0;
+  --border-subtle: rgba(5, 5, 5, 0.06);
+  --border-default: #d9dee7;
+  --border-strong: #b9c1cf;
 
-  --text-primary: #111827;
-  --text-secondary: #475467;
-  --text-muted: #667085;
+  --text-primary: #141414;
+  --text-secondary: rgba(17, 24, 39, 0.68);
+  --text-muted: rgba(17, 24, 39, 0.46);
   --text-inverse: #ffffff;
 
-  --accent: #1d4ed8;
-  --accent-hover: #1e40af;
-  --accent-soft: #eff4ff;
-  --accent-border: #c7d7fe;
+  --accent: var(--mh-accent);
+  --accent-hover: color-mix(in srgb, var(--mh-accent) 84%, #ffffff);
+  --accent-soft: color-mix(in srgb, var(--mh-accent) 10%, #ffffff);
+  --accent-border: color-mix(in srgb, var(--mh-accent) 32%, #ffffff);
 
-  --success: #067647;
-  --success-soft: #ecfdf3;
-  --success-border: #abefc6;
+  --success: #389e0d;
+  --success-soft: #f6ffed;
+  --success-border: #b7eb8f;
 
-  --warning: #b54708;
-  --warning-soft: #fffaeb;
-  --warning-border: #fedf89;
+  --warning: #d46b08;
+  --warning-soft: #fffbe6;
+  --warning-border: #ffe58f;
 
-  --danger: #b42318;
-  --danger-hover: #912018;
-  --danger-soft: #fef3f2;
-  --danger-border: #fecdca;
+  --danger: #cf1322;
+  --danger-hover: #a8071a;
+  --danger-soft: #fff2f0;
+  --danger-border: #ffccc7;
 
-  --info: #026aa2;
-  --info-soft: #f0f9ff;
-  --info-border: #b9e6fe;
+  --info: var(--mh-accent);
+  --info-soft: color-mix(in srgb, var(--mh-accent) 9%, #ffffff);
+  --info-border: color-mix(in srgb, var(--mh-accent) 26%, #ffffff);
 
-  --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.04);
-  --shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.07), 0 1px 2px rgba(16, 24, 40, 0.04);
-  --shadow-md: 0 8px 24px rgba(16, 24, 40, 0.08), 0 2px 6px rgba(16, 24, 40, 0.04);
-  --shadow-lg: 0 20px 48px rgba(16, 24, 40, 0.14), 0 4px 12px rgba(16, 24, 40, 0.06);
+  /* DaMail Glass & Navigation Tokens */
+  --mh-glass-bg: rgba(255, 255, 255, 0.48);
+  --mh-glass-border: rgba(255, 255, 255, 0.78);
+  --mh-glass-edge: rgba(17, 24, 39, 0.06);
+  --mh-glass-shadow: 0 10px 30px rgba(17, 24, 39, 0.07), 0 2px 6px rgba(17, 24, 39, 0.035);
+  --mh-glass-sheen: rgba(255, 255, 255, 0.75);
+  --mh-glass-hover: rgba(17, 24, 39, 0.055);
+  --mh-glass-active: rgba(255, 255, 255, 0.92);
+  --mh-glass-active-shadow: 0 1px 4px rgba(17, 24, 39, 0.08), 0 0 0 1px rgba(17, 24, 39, 0.04);
 
-  --backdrop: rgba(15, 23, 42, 0.45);
-  --code-bg: #f6f8fa;
+  --mh-nav-text: rgba(17, 24, 39, 0.74);
+  --mh-nav-text-strong: #111827;
+  --mh-nav-icon: rgba(17, 24, 39, 0.5);
+  --mh-seg-track: rgba(17, 24, 39, 0.055);
+  --mh-seg-thumb: #ffffff;
+  --mh-seg-shadow: 0 1px 2px rgba(17, 24, 39, 0.08), 0 0 0 1px rgba(17, 24, 39, 0.04);
+
+  --mh-scroll-thumb: rgba(5, 5, 5, 0.1);
+  --mh-scroll-hover: rgba(5, 5, 5, 0.2);
+  --mh-scroll-active: rgba(5, 5, 5, 0.3);
+
+  --shadow-xs: 0 1px 2px rgba(17, 24, 39, 0.04);
+  --shadow-sm: 0 2px 6px rgba(17, 24, 39, 0.06);
+  --shadow-md: 0 10px 28px rgba(17, 24, 39, 0.1), 0 2px 6px rgba(17, 24, 39, 0.04);
+  --shadow-lg: 0 20px 48px rgba(17, 24, 39, 0.15), 0 4px 12px rgba(17, 24, 39, 0.06);
+
+  --backdrop: rgba(15, 23, 42, 0.38);
+  --code-bg: #f6f8fb;
 }
 
 [data-theme='dark'] {
-  --bg-canvas: #0b0e14;
-  --bg-surface: #121620;
-  --bg-subtle: #161b26;
-  --bg-muted: #1c2331;
-  --bg-hover: #1b2230;
-  --bg-active: rgba(59, 130, 246, 0.14);
+  --bg-canvas: #0b0b0e;
+  --bg-surface: #141519;
+  --bg-subtle: #1b1d23;
+  --bg-muted: #23262f;
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-active: color-mix(in srgb, var(--mh-accent) 18%, #141519);
 
-  --border-subtle: rgba(255, 255, 255, 0.07);
-  --border-default: rgba(255, 255, 255, 0.12);
-  --border-strong: rgba(255, 255, 255, 0.2);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-default: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.24);
 
-  --text-primary: #f1f5f9;
-  --text-secondary: #9aa6b8;
-  --text-muted: #6f7c91;
+  --text-primary: rgba(255, 255, 255, 0.92);
+  --text-secondary: rgba(255, 255, 255, 0.66);
+  --text-muted: rgba(255, 255, 255, 0.45);
   --text-inverse: #ffffff;
 
-  --accent: #3b82f6;
-  --accent-hover: #2563eb;
-  --accent-soft: rgba(59, 130, 246, 0.14);
-  --accent-border: rgba(96, 165, 250, 0.3);
+  --accent: var(--mh-accent);
+  --accent-hover: color-mix(in srgb, var(--mh-accent) 80%, #ffffff);
+  --accent-soft: color-mix(in srgb, var(--mh-accent) 18%, transparent);
+  --accent-border: color-mix(in srgb, var(--mh-accent) 42%, transparent);
 
-  --success: #34d399;
-  --success-soft: rgba(16, 185, 129, 0.13);
-  --success-border: rgba(52, 211, 153, 0.28);
+  --success: #73d13d;
+  --success-soft: rgba(82, 196, 26, 0.15);
+  --success-border: rgba(115, 209, 61, 0.3);
 
-  --warning: #fbbf24;
-  --warning-soft: rgba(245, 158, 11, 0.14);
-  --warning-border: rgba(251, 191, 36, 0.28);
+  --warning: #ffc53d;
+  --warning-soft: rgba(250, 173, 20, 0.16);
+  --warning-border: rgba(255, 197, 61, 0.3);
 
-  --danger: #f87171;
-  --danger-hover: #dc2626;
-  --danger-soft: rgba(239, 68, 68, 0.14);
-  --danger-border: rgba(248, 113, 113, 0.3);
+  --danger: #ff7875;
+  --danger-hover: #ff4d4f;
+  --danger-soft: rgba(255, 77, 79, 0.16);
+  --danger-border: rgba(255, 120, 117, 0.32);
 
-  --info: #38bdf8;
-  --info-soft: rgba(56, 189, 248, 0.14);
-  --info-border: rgba(56, 189, 248, 0.28);
+  --info: color-mix(in srgb, var(--mh-accent) 68%, #ffffff);
+  --info-soft: color-mix(in srgb, var(--mh-accent) 18%, transparent);
+  --info-border: color-mix(in srgb, var(--mh-accent) 38%, transparent);
 
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.34);
-  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.44);
-  --shadow-lg: 0 24px 56px rgba(0, 0, 0, 0.62);
+  --mh-glass-bg: rgba(34, 35, 42, 0.56);
+  --mh-glass-border: rgba(255, 255, 255, 0.1);
+  --mh-glass-edge: rgba(0, 0, 0, 0.42);
+  --mh-glass-shadow: 0 12px 32px rgba(0, 0, 0, 0.46);
+  --mh-glass-sheen: rgba(255, 255, 255, 0.08);
+  --mh-glass-hover: rgba(255, 255, 255, 0.08);
+  --mh-glass-active: rgba(255, 255, 255, 0.14);
+  --mh-glass-active-shadow: 0 1px 4px rgba(0, 0, 0, 0.32), 0 0 0 1px rgba(255, 255, 255, 0.06);
 
-  --backdrop: rgba(3, 6, 12, 0.72);
-  --code-bg: #0d111a;
+  --mh-nav-text: rgba(255, 255, 255, 0.7);
+  --mh-nav-text-strong: rgba(255, 255, 255, 0.95);
+  --mh-nav-icon: rgba(255, 255, 255, 0.48);
+  --mh-seg-track: rgba(255, 255, 255, 0.075);
+  --mh-seg-thumb: rgba(255, 255, 255, 0.14);
+  --mh-seg-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.06);
+
+  --mh-scroll-thumb: rgba(255, 255, 255, 0.14);
+  --mh-scroll-hover: rgba(255, 255, 255, 0.24);
+  --mh-scroll-active: rgba(255, 255, 255, 0.34);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.36);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 24px 56px rgba(0, 0, 0, 0.65);
+
+  --backdrop: rgba(3, 5, 10, 0.65);
+  --code-bg: #0f1116;
+}
+
+/* Solid mode when glass effect is turned off (matches DaMail data-glass="off") */
+:root[data-glass='off'] {
+  --mh-glass-bg: #f7f8fa;
+  --mh-glass-border: rgba(17, 24, 39, 0.07);
+  --mh-glass-edge: transparent;
+  --mh-glass-shadow: 0 1px 3px rgba(17, 24, 39, 0.04);
+  --mh-glass-sheen: transparent;
+  --mh-glass-active: #ffffff;
+}
+
+:root[data-glass='off'][data-theme='dark'] {
+  --mh-glass-bg: #17181c;
+  --mh-glass-border: rgba(255, 255, 255, 0.07);
+  --mh-glass-shadow: none;
+  --mh-glass-active: rgba(255, 255, 255, 0.1);
+}
+
+/* DaMail Thin Floating Scrollbars */
+@media (forced-colors: none) {
+  ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 99px;
+    background: var(--mh-scroll-thumb) padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--mh-scroll-hover);
+  }
+  ::-webkit-scrollbar-thumb:active {
+    background-color: var(--mh-scroll-active);
+  }
 }
 
 *,
@@ -109,8 +193,9 @@ body {
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family:
-    'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI',
-    'Microsoft YaHei', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui,
+    sans-serif;
   font-size: 14px;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
@@ -163,32 +248,74 @@ a:hover {
   border: 0;
 }
 
-/* App Shell */
+/* ==========================================
+   DaMail Ambient Aurora Shell & Glass Panels
+   ========================================== */
 .app-shell {
   display: flex;
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background:
+    radial-gradient(45vmax 40vmax at -6% 2%, color-mix(in srgb, var(--mh-accent) 34%, transparent), transparent 70%),
+    radial-gradient(40vmax 36vmax at 6% 100%, color-mix(in srgb, #a78bfa 32%, transparent), transparent 70%),
+    radial-gradient(36vmax 32vmax at 100% -4%, color-mix(in srgb, #5eead4 25%, transparent), transparent 70%),
+    radial-gradient(36vmax 32vmax at 100% 104%, color-mix(in srgb, #fda4af 20%, transparent), transparent 70%),
+    linear-gradient(160deg, #eef1f7, #e9ecf3);
 }
 
+[data-theme='dark'] .app-shell {
+  background:
+    radial-gradient(45vmax 40vmax at -6% 2%, color-mix(in srgb, var(--mh-accent) 28%, transparent), transparent 70%),
+    radial-gradient(40vmax 36vmax at 6% 100%, color-mix(in srgb, #7c3aed 24%, transparent), transparent 70%),
+    radial-gradient(36vmax 32vmax at 100% -4%, color-mix(in srgb, #0d9488 18%, transparent), transparent 70%),
+    #0b0b0e;
+}
+
+:root[data-glass='off'] .app-shell {
+  background: #eceef2;
+}
+
+:root[data-glass='off'][data-theme='dark'] .app-shell {
+  background: #0b0b0c;
+}
+
+/* Floating Frosted-Glass Sidebar */
 .sidebar {
-  width: 244px;
+  width: 236px;
   flex-shrink: 0;
-  background: var(--bg-surface);
-  border-right: 1px solid var(--border-subtle);
+  margin: 8px 0 8px 8px;
+  border-radius: 20px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--mh-glass-sheen) 38%, transparent),
+      transparent 42%
+    ),
+    var(--mh-glass-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--mh-glass-border);
+  box-shadow:
+    var(--mh-glass-shadow),
+    inset 0 -1px 0 var(--mh-glass-edge);
   display: flex;
   flex-direction: column;
-  position: sticky;
-  top: 0;
-  height: 100vh;
   z-index: 30;
+  overflow: hidden;
+}
+
+:root[data-glass='off'] .sidebar {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .sidebar-brand {
-  padding: 18px 16px 14px;
+  padding: 16px 14px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  border-bottom: 1px solid var(--border-subtle);
 }
 
 .brand-identity {
@@ -199,10 +326,10 @@ a:hover {
 }
 
 .brand-title {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
   letter-spacing: -0.01em;
-  color: var(--text-primary);
+  color: var(--mh-nav-text-strong);
   line-height: 1.2;
 }
 
@@ -213,17 +340,16 @@ a:hover {
 }
 
 .sidebar-status {
-  margin: 12px 12px 6px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-subtle);
+  margin: 0 12px 6px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--mh-glass-hover);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   font-size: 12px;
-  color: var(--text-secondary);
+  color: var(--mh-nav-text);
 }
 
 .status-dot {
@@ -236,17 +362,16 @@ a:hover {
 
 .status-dot.on {
   background: var(--success);
-  box-shadow: 0 0 0 3px var(--success-soft);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 22%, transparent);
 }
 
 .status-dot.off {
   background: var(--text-muted);
-  box-shadow: 0 0 0 3px var(--bg-muted);
 }
 
 .sidebar-nav {
   flex: 1;
-  padding: 8px 10px;
+  padding: 6px 10px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -260,42 +385,59 @@ a:hover {
 }
 
 .nav-group-title {
-  padding: 4px 11px 3px;
+  padding: 6px 10px 3px;
   font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-muted);
+  font-weight: 500;
+  color: var(--mh-nav-icon);
   letter-spacing: 0.02em;
   user-select: none;
 }
 
 .nav-item {
   width: 100%;
+  min-height: 34px;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 11px;
+  padding: 6px 10px;
   border: none;
-  border-radius: 8px;
+  border-radius: 10px;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--mh-nav-text);
   cursor: pointer;
   text-align: left;
   font-size: 13.5px;
-  font-weight: 500;
+  font-weight: 450;
   transition:
     background-color 0.14s ease,
     color 0.14s ease;
 }
 
-.nav-item:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
+.nav-item svg {
+  color: var(--mh-nav-icon);
+  flex-shrink: 0;
+  transition: color 0.14s ease;
 }
 
+.nav-item:hover:not(.active) {
+  background: var(--mh-glass-hover);
+  color: var(--mh-nav-text-strong);
+}
+
+.nav-item:hover:not(.active) svg {
+  color: var(--mh-nav-text-strong);
+}
+
+/* DaMail signature active pill: white glass card + subtle shadow + primary-colored icon */
 .nav-item.active {
-  background: var(--bg-active);
+  background: var(--mh-glass-active);
+  box-shadow: var(--mh-glass-active-shadow);
+  color: var(--mh-nav-text-strong);
+  font-weight: 550;
+}
+
+.nav-item.active svg {
   color: var(--accent);
-  font-weight: 600;
 }
 
 .nav-item-label {
@@ -304,36 +446,46 @@ a:hover {
 }
 
 .nav-badge {
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
-  padding: 1px 7px;
-  border-radius: 999px;
+  line-height: 18px;
+  min-width: 20px;
+  text-align: center;
+  padding: 0 6px;
+  border-radius: 9px;
   background: var(--warning-soft);
   color: var(--warning);
-  border: 1px solid var(--warning-border);
   font-variant-numeric: tabular-nums;
 }
 
 .sidebar-footer {
-  padding: 10px 10px 14px;
+  padding: 8px 10px 12px;
   border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
+  position: relative;
 }
 
+/* Floating Solid Rounded Content Canvas (matches DaMail .app-canvas) */
 .main-column {
   flex: 1;
   min-width: 0;
+  margin: 8px;
+  border-radius: 20px;
+  background: var(--bg-surface);
+  border: 1px solid var(--mh-glass-border);
+  box-shadow:
+    var(--mh-glass-shadow),
+    0 0 0 1px var(--mh-glass-edge);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .topbar {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  height: 58px;
+  flex-shrink: 0;
+  height: 56px;
   padding: 0 24px;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
@@ -346,22 +498,16 @@ a:hover {
 .topbar-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 
 .topbar-title {
   margin: 0;
-  font-size: 15.5px;
+  font-size: 17px;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text-primary);
-}
-
-.topbar-desc {
-  font-size: 12.5px;
-  color: var(--text-muted);
-  margin-left: 8px;
 }
 
 .topbar-right {
@@ -375,26 +521,50 @@ a:hover {
   display: none;
 }
 
-.content-container {
-  width: 100%;
-  max-width: 1240px;
-  margin: 0 auto;
-  padding: 22px 24px 40px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
+.content-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
-/* Surfaces & Cards */
+.content-container {
+  width: 100%;
+  max-width: 1220px;
+  margin: 0 auto;
+  padding: 22px 24px 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.content-container > * {
+  animation: mh-page-in 0.22s cubic-bezier(0.2, 0, 0, 1) backwards;
+}
+
+@keyframes mh-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .content-container > * {
+    animation: none;
+  }
+}
+
+/* ==========================================
+   Surfaces, Cards & Metrics (DaMail style)
+   ========================================== */
 .card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
-  box-shadow: var(--shadow-xs);
 }
 
 .card-header {
-  padding: 15px 18px;
+  padding: 14px 18px;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
@@ -413,52 +583,65 @@ a:hover {
   gap: 8px;
 }
 
+.card-title svg {
+  color: var(--accent);
+}
+
 .card-subtitle {
-  margin: 3px 0 0;
+  margin: 2px 0 0;
   font-size: 12.5px;
   color: var(--text-muted);
 }
 
 .card-body {
-  padding: 18px;
+  padding: 16px 18px;
 }
 
 .card-body-tight {
-  padding: 14px 18px;
+  padding: 12px 18px;
 }
 
-/* Grid helpers */
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
+  gap: 12px;
 }
 
 .kpi-card {
-  background: var(--bg-surface);
+  background: var(--bg-subtle);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
-  padding: 16px 18px;
-  box-shadow: var(--shadow-xs);
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.kpi-card:hover {
+  border-color: var(--accent-border);
 }
 
 .kpi-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: 12.5px;
   font-weight: 500;
 }
 
+.kpi-head svg {
+  color: var(--text-muted);
+}
+
 .kpi-value {
-  font-size: 26px;
-  font-weight: 700;
+  font-size: 24px;
+  font-weight: 650;
   letter-spacing: -0.02em;
-  line-height: 1.15;
+  line-height: 1.2;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
@@ -474,7 +657,9 @@ a:hover {
   gap: 16px;
 }
 
-/* Buttons */
+/* ==========================================
+   Buttons (AntD v5 / DaMail Tactile Feel)
+   ========================================== */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -491,19 +676,21 @@ a:hover {
   cursor: pointer;
   white-space: nowrap;
   transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease,
-    color 0.14s ease,
-    opacity 0.14s ease;
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease,
+    opacity 0.15s ease;
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-  border-color: var(--border-strong);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-default));
+  background: var(--bg-surface);
 }
 
 .btn:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
@@ -511,11 +698,15 @@ a:hover {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--text-inverse);
+  box-shadow:
+    0 2px 5px color-mix(in srgb, var(--accent) 26%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
+  color: var(--text-inverse);
 }
 
 .btn-danger {
@@ -527,6 +718,7 @@ a:hover {
 .btn-danger:hover:not(:disabled) {
   background: var(--danger-hover);
   border-color: var(--danger-hover);
+  color: var(--text-inverse);
 }
 
 .btn-danger-ghost {
@@ -537,6 +729,8 @@ a:hover {
 
 .btn-danger-ghost:hover:not(:disabled) {
   background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 .btn-ghost {
@@ -547,11 +741,12 @@ a:hover {
 
 .btn-ghost:hover:not(:disabled) {
   background: var(--bg-hover);
+  border-color: transparent;
   color: var(--text-primary);
 }
 
 .btn-sm {
-  height: 29px;
+  height: 28px;
   padding: 0 10px;
   font-size: 12.5px;
   border-radius: 7px;
@@ -563,27 +758,30 @@ a:hover {
 }
 
 .btn-icon.btn-sm {
-  width: 29px;
+  width: 28px;
 }
 
 .btn-lg {
-  height: 40px;
+  height: 42px;
   padding: 0 18px;
   font-size: 14px;
+  border-radius: 10px;
 }
 
-/* Badges / Pills */
+/* ==========================================
+   Badges / Tags (DaMail Soft Pastel Tags)
+   ========================================== */
 .badge {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11.5px;
+  border-radius: 6px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1.45;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-subtle);
+  border: 1px solid transparent;
+  background: var(--bg-muted);
   color: var(--text-secondary);
   white-space: nowrap;
 }
@@ -591,38 +789,39 @@ a:hover {
 .badge-accent {
   background: var(--accent-soft);
   color: var(--accent);
-  border-color: var(--accent-border);
+}
+
+[data-theme='dark'] .badge-accent {
+  color: color-mix(in srgb, var(--accent) 62%, #ffffff);
 }
 
 .badge-success {
   background: var(--success-soft);
   color: var(--success);
-  border-color: var(--success-border);
 }
 
 .badge-warning {
   background: var(--warning-soft);
   color: var(--warning);
-  border-color: var(--warning-border);
 }
 
 .badge-danger {
   background: var(--danger-soft);
   color: var(--danger);
-  border-color: var(--danger-border);
 }
 
 .badge-info {
   background: var(--info-soft);
   color: var(--info);
-  border-color: var(--info-border);
 }
 
-/* Callouts / Alerts */
+/* ==========================================
+   Callouts / Hints (DaMail .pref-hint style)
+   ========================================== */
 .callout {
-  padding: 11px 14px;
-  border-radius: 9px;
-  border: 1px solid var(--border-subtle);
+  padding: 10px 13px;
+  border-radius: 10px;
+  border: 1px solid transparent;
   background: var(--bg-subtle);
   color: var(--text-secondary);
   font-size: 13px;
@@ -661,7 +860,9 @@ a:hover {
   color: var(--success);
 }
 
-/* Form Elements */
+/* ==========================================
+   Form Controls
+   ========================================== */
 .field {
   display: flex;
   flex-direction: column;
@@ -688,16 +889,22 @@ a:hover {
   border: 1px solid var(--border-default);
   background: var(--bg-surface);
   color: var(--text-primary);
-  padding: 7px 11px;
+  padding: 6px 11px;
   font-size: 13.5px;
   transition:
-    border-color 0.14s ease,
-    box-shadow 0.14s ease;
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.input:hover,
+.select:hover,
+.textarea:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-default));
 }
 
 .input,
 .select {
-  height: 36px;
+  height: 35px;
 }
 
 .textarea {
@@ -725,14 +932,12 @@ a:hover {
   width: 40px;
   height: 22px;
   border-radius: 999px;
-  border: 1px solid var(--border-default);
-  background: var(--bg-muted);
+  border: none;
+  background: var(--border-default);
   cursor: pointer;
   padding: 0;
   flex-shrink: 0;
-  transition:
-    background-color 0.16s ease,
-    border-color 0.16s ease;
+  transition: background-color 0.18s ease;
 }
 
 .switch::after {
@@ -740,17 +945,16 @@ a:hover {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
-  transition: transform 0.16s ease;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+  transition: transform 0.18s cubic-bezier(0.2, 0, 0, 1);
 }
 
 .switch[aria-checked='true'] {
   background: var(--accent);
-  border-color: var(--accent);
 }
 
 .switch[aria-checked='true']::after {
@@ -759,10 +963,11 @@ a:hover {
 
 .switch.danger[aria-checked='true'] {
   background: var(--danger);
-  border-color: var(--danger);
 }
 
-/* Toolbar & Filter Pills */
+/* ==========================================
+   Toolbar & DaMail Segmented Control
+   ========================================== */
 .toolbar {
   display: flex;
   align-items: center;
@@ -803,8 +1008,8 @@ a:hover {
   align-items: center;
   padding: 3px;
   border-radius: 9px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-subtle);
+  background: var(--mh-seg-track);
+  border: none;
   gap: 2px;
   flex-wrap: wrap;
 }
@@ -812,28 +1017,35 @@ a:hover {
 .segmented-btn {
   border: none;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--mh-nav-text);
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: 450;
   padding: 5px 10px;
-  border-radius: 6px;
+  border-radius: 7px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   transition:
-    background-color 0.12s ease,
-    color 0.12s ease;
+    background-color 0.14s ease,
+    color 0.14s ease,
+    box-shadow 0.14s ease;
 }
 
-.segmented-btn:hover {
-  color: var(--text-primary);
+.segmented-btn:hover:not(.active) {
+  color: var(--mh-nav-text-strong);
+  background: rgba(17, 24, 39, 0.035);
+}
+
+[data-theme='dark'] .segmented-btn:hover:not(.active) {
+  background: rgba(255, 255, 255, 0.045);
 }
 
 .segmented-btn.active {
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-xs);
+  background: var(--mh-seg-thumb);
+  color: var(--mh-nav-text-strong);
+  font-weight: 550;
+  box-shadow: var(--mh-seg-shadow);
 }
 
 .segmented-count {
@@ -842,7 +1054,9 @@ a:hover {
   font-variant-numeric: tabular-nums;
 }
 
-/* Tables */
+/* ==========================================
+   Tables (DaMail / AntD Table Style)
+   ========================================== */
 .table-wrap {
   width: 100%;
   overflow-x: auto;
@@ -856,9 +1070,9 @@ a:hover {
 
 .data-table th {
   text-align: left;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   padding: 11px 16px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-subtle);
@@ -866,7 +1080,7 @@ a:hover {
 }
 
 .data-table td {
-  padding: 13px 16px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--border-subtle);
   vertical-align: middle;
   color: var(--text-primary);
@@ -877,7 +1091,7 @@ a:hover {
 }
 
 .data-table tbody tr:hover {
-  background: var(--bg-subtle);
+  background: var(--bg-hover);
 }
 
 .actions-cell {
@@ -888,7 +1102,9 @@ a:hover {
   flex-wrap: nowrap;
 }
 
-/* Empty State */
+/* ==========================================
+   Empty State, Code Blocks & Option Cards
+   ========================================== */
 .empty-state {
   padding: 42px 20px;
   text-align: center;
@@ -900,41 +1116,41 @@ a:hover {
 }
 
 .empty-state-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-subtle);
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--accent-soft);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-muted);
+  color: var(--accent);
   margin-bottom: 4px;
 }
 
 .empty-state-title {
   font-size: 14px;
   font-weight: 600;
-  color: var(--text-secondary);
+  color: var(--text-primary);
 }
 
 .empty-state-desc {
   font-size: 12.5px;
   max-width: 380px;
+  color: var(--text-muted);
 }
 
-/* Code Block */
 .code-block {
   position: relative;
-  border-radius: 9px;
+  border-radius: 10px;
   border: 1px solid var(--border-subtle);
   background: var(--code-bg);
   overflow: hidden;
 }
 
 .code-block-header {
-  padding: 8px 12px;
+  padding: 7px 12px;
   border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -944,7 +1160,7 @@ a:hover {
 
 .code-block pre {
   margin: 0;
-  padding: 13px 14px;
+  padding: 12px 14px;
   overflow-x: auto;
   font-family:
     'JetBrains Mono', 'Cascadia Code', 'SFMono-Regular', ui-monospace,
@@ -954,7 +1170,7 @@ a:hover {
   color: var(--text-primary);
 }
 
-/* Checkbox Cards */
+/* DaMail .option-card / .scope-card Checkbox Cards */
 .perm-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -964,19 +1180,19 @@ a:hover {
 .perm-option {
   display: flex;
   align-items: flex-start;
-  gap: 9px;
-  padding: 10px 11px;
-  border-radius: 9px;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
   border: 1px solid var(--border-subtle);
-  background: var(--bg-subtle);
+  background: var(--bg-surface);
   cursor: pointer;
   transition:
-    border-color 0.14s ease,
-    background-color 0.14s ease;
+    border-color 0.16s ease,
+    background-color 0.16s ease;
 }
 
 .perm-option:hover {
-  border-color: var(--border-default);
+  border-color: var(--accent-border);
 }
 
 .perm-option.checked {
@@ -1001,7 +1217,6 @@ a:hover {
   accent-color: var(--danger);
 }
 
-/* Spinner */
 .spin {
   animation: spin 0.85s linear infinite;
 }
@@ -1015,7 +1230,9 @@ a:hover {
   }
 }
 
-/* Mobile Drawer & Responsive */
+/* ==========================================
+   Responsive & Mobile Glass Drawer
+   ========================================== */
 .sidebar-backdrop {
   display: none;
 }
@@ -1030,14 +1247,25 @@ a:hover {
 }
 
 @media (max-width: 860px) {
+  .app-shell {
+    height: auto;
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow: visible;
+    background: var(--bg-surface);
+  }
+
   .sidebar {
     position: fixed;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    transform: translateX(-100%);
-    transition: transform 0.2s ease;
+    left: 8px;
+    top: 8px;
+    bottom: 8px;
+    margin: 0;
+    width: min(256px, calc(100vw - 48px));
+    transform: translateX(calc(-100% - 20px));
+    transition: transform 0.24s cubic-bezier(0.2, 0, 0, 1);
     box-shadow: var(--shadow-lg);
+    background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
   }
 
   .sidebar.open {
@@ -1049,19 +1277,32 @@ a:hover {
     position: fixed;
     inset: 0;
     background: var(--backdrop);
+    -webkit-backdrop-filter: blur(3px);
+    backdrop-filter: blur(3px);
     z-index: 25;
+  }
+
+  .main-column {
+    margin: 0;
+    border-radius: 0;
+    border: none;
+    box-shadow: none;
+    overflow: visible;
+  }
+
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    padding: 0 14px;
+  }
+
+  .content-scroll {
+    overflow: visible;
   }
 
   .btn.mobile-menu-btn {
     display: inline-flex;
-  }
-
-  .topbar {
-    padding: 0 14px;
-  }
-
-  .topbar-desc {
-    display: none;
   }
 
   .content-container {

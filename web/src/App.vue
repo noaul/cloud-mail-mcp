@@ -3,16 +3,18 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   AlertCircle,
   BookOpen,
+  Braces,
+  Check,
   FileCheck2,
   Globe,
   Inbox,
   KeyRound,
-  Braces,
   LayoutDashboard,
   Loader2,
   LogOut,
   Menu,
   Moon,
+  Palette,
   RefreshCw,
   ScrollText,
   Settings as SettingsIcon,
@@ -32,7 +34,7 @@ import SettingsView from './views/SettingsView.vue'
 import KeysView from './views/KeysView.vue'
 import GuideView from './views/GuideView.vue'
 import { ApiError, fetchState, postLogout } from './api'
-import { useTheme } from './composables/useTheme'
+import { ACCENT_PRESETS, useTheme } from './composables/useTheme'
 import { useToast } from './composables/useToast'
 import type { AppState, NavTab } from './types'
 import { formatShortTime } from './utils/format'
@@ -50,9 +52,7 @@ interface NavGroupDef {
 
 const NAV_GROUPS: NavGroupDef[] = [
   {
-    items: [
-      { id: 'dashboard', label: '仪表盘', icon: LayoutDashboard }
-    ]
+    items: [{ id: 'dashboard', label: '仪表盘', icon: LayoutDashboard }]
   },
   {
     title: '邮箱管理',
@@ -80,7 +80,6 @@ const NAV_GROUPS: NavGroupDef[] = [
 ]
 
 const NAV_ITEMS: NavItemDef[] = NAV_GROUPS.flatMap((g) => g.items)
-
 const VALID_TABS = new Set<NavTab>(NAV_ITEMS.map((i) => i.id))
 
 function readTabFromHash(): NavTab {
@@ -88,7 +87,7 @@ function readTabFromHash(): NavTab {
   return VALID_TABS.has(raw) ? raw : 'dashboard'
 }
 
-const { theme, toggleTheme } = useTheme()
+const { theme, accent, glass, toggleTheme, setAccent, setGlass } = useTheme()
 const toast = useToast()
 
 type BootMode = 'loading' | 'unauthenticated' | 'error' | 'ready'
@@ -101,6 +100,7 @@ const refreshing = ref(false)
 const loggingOut = ref(false)
 const lastUpdatedAt = ref<number | null>(null)
 const sidebarOpen = ref(false)
+const appearanceOpen = ref(false)
 const refreshTick = ref(0)
 
 function normalizeState(raw: AppState): AppState {
@@ -180,6 +180,7 @@ async function handleLogout() {
   } finally {
     loggingOut.value = false
     sidebarOpen.value = false
+    appearanceOpen.value = false
     state.value = null
     bootMode.value = 'unauthenticated'
   }
@@ -188,9 +189,14 @@ async function handleLogout() {
 function navigate(tab: NavTab) {
   activeTab.value = tab
   sidebarOpen.value = false
+  appearanceOpen.value = false
   const nextHash = `#/${tab}`
   if (window.location.hash !== nextHash) {
-    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${nextHash}`)
+    window.history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}${window.location.search}${nextHash}`
+    )
   }
 }
 
@@ -208,12 +214,14 @@ onBeforeUnmount(() => {
 })
 
 const currentNav = computed(
-  () => NAV_ITEMS.find((item) => item.id === activeTab.value) || NAV_ITEMS[0]
+  () => NAV_ITEMS.find((item) => item.id === activeTab.value) || NAV_ITEMS[0]!
 )
 
 const draftCount = computed(() =>
   state.value
-    ? state.value.drafts.filter((d) => d.status === 'draft' || d.status === 'pending').length
+    ? state.value.drafts.filter(
+        (d) => d.status === 'draft' || d.status === 'pending'
+      ).length
     : 0
 )
 </script>
@@ -224,10 +232,10 @@ const draftCount = computed(() =>
   <!-- Initial loading -->
   <div v-if="bootMode === 'loading'" class="center-screen">
     <div class="loading-box">
-      <BrandMark :size="36" />
+      <BrandMark :size="44" />
+      <div class="loading-bar" aria-hidden="true"><i /></div>
       <div class="loading-line">
-        <Loader2 :size="16" class="spin" />
-        <span>正在连接 Mail Hub MCP 控制台...</span>
+        <span>正在连接 Mail Hub MCP...</span>
       </div>
     </div>
   </div>
@@ -254,13 +262,13 @@ const draftCount = computed(() =>
         <button type="button" class="btn" @click="toggleTheme">
           <Sun v-if="theme === 'dark'" :size="14" />
           <Moon v-else :size="14" />
-          <span>{{ theme === 'dark' ? '浅色主题' : '深色主题' }}</span>
+          <span>{{ theme === 'dark' ? '浅色模式' : '深色模式' }}</span>
         </button>
       </div>
     </div>
   </div>
 
-  <!-- Authenticated Console -->
+  <!-- Authenticated Console (DaMail Floating Glass Shell) -->
   <div v-else-if="state" class="app-shell">
     <div
       class="sidebar-backdrop"
@@ -270,10 +278,10 @@ const draftCount = computed(() =>
 
     <aside class="sidebar" :class="{ open: sidebarOpen }">
       <div class="sidebar-brand">
-        <div class="brand-identity">
-          <BrandMark :size="30" />
+        <div class="brand-identity" role="button" tabindex="0" @click="navigate('dashboard')">
+          <BrandMark :size="32" />
           <div class="truncate">
-            <div class="brand-title">Mail Hub MCP</div>
+            <div class="brand-title">Mail Hub</div>
             <div class="brand-sub mono">mails.uov.me</div>
           </div>
         </div>
@@ -293,7 +301,7 @@ const draftCount = computed(() =>
             class="status-dot"
             :class="state.settings.enabled ? 'on' : 'off'"
           />
-          <span>{{ state.settings.enabled ? 'MCP / API 运行中' : 'MCP / API 已停用' }}</span>
+          <span>{{ state.settings.enabled ? '网关运行中' : '网关已停用' }}</span>
         </span>
       </div>
 
@@ -326,22 +334,89 @@ const draftCount = computed(() =>
         </div>
       </nav>
 
+      <!-- DaMail Appearance Popover -->
+      <div v-if="appearanceOpen" class="appearance-popover">
+        <div class="appearance-pop-head">
+          <span>外观设置</span>
+          <button
+            type="button"
+            class="btn btn-ghost btn-icon btn-sm"
+            aria-label="关闭外观设置"
+            @click="appearanceOpen = false"
+          >
+            <X :size="14" />
+          </button>
+        </div>
+
+        <div class="appearance-section">
+          <span class="appearance-label">主题色</span>
+          <div class="swatch-row">
+            <button
+              v-for="preset in ACCENT_PRESETS"
+              :key="preset.key"
+              type="button"
+              class="accent-swatch"
+              :class="{ on: accent === preset.color }"
+              :style="{ '--swatch': preset.color }"
+              :title="preset.label"
+              :aria-label="preset.label"
+              @click="setAccent(preset.color)"
+            >
+              <Check v-if="accent === preset.color" :size="12" />
+            </button>
+          </div>
+        </div>
+
+        <div class="appearance-row-switch">
+          <span>毛玻璃效果</span>
+          <button
+            type="button"
+            role="switch"
+            class="switch"
+            :aria-checked="glass"
+            aria-label="毛玻璃效果"
+            @click="setGlass(!glass)"
+          />
+        </div>
+      </div>
+
       <div class="sidebar-footer">
-        <button type="button" class="nav-item" @click="toggleTheme">
-          <Sun v-if="theme === 'dark'" :size="16" />
-          <Moon v-else :size="16" />
-          <span class="nav-item-label">
-            {{ theme === 'dark' ? '切换浅色主题' : '切换深色主题' }}
-          </span>
-        </button>
+        <div class="footer-row">
+          <button
+            type="button"
+            class="nav-item footer-half"
+            @click="toggleTheme"
+          >
+            <Sun v-if="theme === 'dark'" :size="15" />
+            <Moon v-else :size="15" />
+            <span class="nav-item-label truncate">
+              {{ theme === 'dark' ? '浅色' : '深色' }}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            class="nav-item footer-half"
+            :class="{ active: appearanceOpen }"
+            @click="appearanceOpen = !appearanceOpen"
+          >
+            <Palette :size="15" />
+            <span class="nav-item-label truncate">外观</span>
+            <span
+              class="accent-dot"
+              :style="{ backgroundColor: accent }"
+            />
+          </button>
+        </div>
+
         <button
           type="button"
           class="nav-item logout-btn"
           :disabled="loggingOut"
           @click="handleLogout"
         >
-          <Loader2 v-if="loggingOut" :size="16" class="spin" />
-          <LogOut v-else :size="16" />
+          <Loader2 v-if="loggingOut" :size="15" class="spin" />
+          <LogOut v-else :size="15" />
           <span class="nav-item-label">
             {{ loggingOut ? '正在退出...' : '退出登录' }}
           </span>
@@ -365,7 +440,7 @@ const draftCount = computed(() =>
 
         <div class="topbar-right">
           <span v-if="lastUpdatedAt" class="sync-time num">
-            同步于 {{ formatShortTime(lastUpdatedAt) }}
+            {{ formatShortTime(lastUpdatedAt) }}
           </span>
           <button
             type="button"
@@ -379,57 +454,60 @@ const draftCount = computed(() =>
         </div>
       </header>
 
-      <main class="content-container">
-        <DashboardView
-          v-if="activeTab === 'dashboard'"
-          :state="state"
-          @navigate="navigate"
-        />
-        <InboxesView
-          v-else-if="activeTab === 'inboxes'"
-          :state="state"
-          @refresh="loadState(true)"
-          @unauthorized="handleUnauthorized"
-        />
-        <ExternalView
-          v-else-if="activeTab === 'external'"
-          :state="state"
-          :refresh-tick="refreshTick"
-          @navigate="navigate"
-          @unauthorized="handleUnauthorized"
-        />
-        <ClientsView
-          v-else-if="activeTab === 'clients'"
-          :state="state"
-          :refresh-tick="refreshTick"
-          @refresh="loadState(true)"
-          @unauthorized="handleUnauthorized"
-        />
-        <KeysView v-else-if="activeTab === 'api'" :state="state"
-          @refresh="loadState(true)" @unauthorized="handleUnauthorized" />
-        <DraftsView
-          v-else-if="activeTab === 'drafts'"
-          :state="state"
-          @refresh="loadState(true)"
-          @unauthorized="handleUnauthorized"
-        />
-        <LogsView
-          v-else-if="activeTab === 'logs'"
-          :state="state"
-        />
-        <SettingsView
-          v-else-if="activeTab === 'settings'"
-          :state="state"
-          @refresh="loadState(true)"
-          @unauthorized="handleUnauthorized"
-        />
-        <GuideView
-          v-else
-          :state="state"
-          @navigate="navigate"
-          @unauthorized="handleUnauthorized"
-        />
-      </main>
+      <div class="content-scroll">
+        <main class="content-container">
+          <DashboardView
+            v-if="activeTab === 'dashboard'"
+            :state="state"
+            @navigate="navigate"
+          />
+          <InboxesView
+            v-else-if="activeTab === 'inboxes'"
+            :state="state"
+            @refresh="loadState(true)"
+            @unauthorized="handleUnauthorized"
+          />
+          <ExternalView
+            v-else-if="activeTab === 'external'"
+            :state="state"
+            :refresh-tick="refreshTick"
+            @navigate="navigate"
+            @unauthorized="handleUnauthorized"
+          />
+          <ClientsView
+            v-else-if="activeTab === 'clients'"
+            :state="state"
+            :refresh-tick="refreshTick"
+            @refresh="loadState(true)"
+            @unauthorized="handleUnauthorized"
+          />
+          <KeysView
+            v-else-if="activeTab === 'api'"
+            :state="state"
+            @refresh="loadState(true)"
+            @unauthorized="handleUnauthorized"
+          />
+          <DraftsView
+            v-else-if="activeTab === 'drafts'"
+            :state="state"
+            @refresh="loadState(true)"
+            @unauthorized="handleUnauthorized"
+          />
+          <LogsView v-else-if="activeTab === 'logs'" :state="state" />
+          <SettingsView
+            v-else-if="activeTab === 'settings'"
+            :state="state"
+            @refresh="loadState(true)"
+            @unauthorized="handleUnauthorized"
+          />
+          <GuideView
+            v-else
+            :state="state"
+            @navigate="navigate"
+            @unauthorized="handleUnauthorized"
+          />
+        </main>
+      </div>
     </div>
   </div>
 </template>
@@ -437,10 +515,12 @@ const draftCount = computed(() =>
 <style scoped>
 .center-screen {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px 16px;
+  background: var(--bg-canvas);
 }
 
 .loading-box {
@@ -450,12 +530,36 @@ const draftCount = computed(() =>
   gap: 14px;
 }
 
+.loading-bar {
+  width: 76px;
+  height: 3px;
+  border-radius: 3px;
+  background: rgba(128, 140, 160, 0.24);
+  overflow: hidden;
+  position: relative;
+}
+
+.loading-bar i {
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  animation: splash-bar 1.1s ease-in-out infinite;
+}
+
+@keyframes splash-bar {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
 .loading-line {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--text-secondary);
-  font-size: 13.5px;
+  color: var(--text-muted);
+  font-size: 13px;
 }
 
 .error-card {
@@ -465,6 +569,7 @@ const draftCount = computed(() =>
   display: flex;
   flex-direction: column;
   gap: 12px;
+  box-shadow: var(--shadow-md);
 }
 
 .error-card-head {
@@ -496,10 +601,102 @@ const draftCount = computed(() =>
   margin-top: 4px;
 }
 
+.brand-identity {
+  cursor: pointer;
+}
+
 .status-label-wrap {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+
+.footer-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.footer-half {
+  padding-inline: 9px;
+}
+
+.accent-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.appearance-popover {
+  margin: 0 10px 6px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.appearance-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.appearance-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.appearance-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.swatch-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  justify-items: center;
+}
+
+.accent-swatch {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: none;
+  padding: 0;
+  background: var(--swatch);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 0.14s ease;
+}
+
+.accent-swatch:hover {
+  transform: scale(1.1);
+}
+
+.accent-swatch.on {
+  box-shadow:
+    0 0 0 2px var(--bg-surface),
+    0 0 0 4px var(--swatch);
+}
+
+.appearance-row-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--text-secondary);
 }
 
 .sync-time {
@@ -508,7 +705,11 @@ const draftCount = computed(() =>
 }
 
 .logout-btn:hover {
-  color: var(--danger);
+  color: var(--danger) !important;
+}
+
+.logout-btn:hover svg {
+  color: var(--danger) !important;
 }
 
 @media (max-width: 600px) {

@@ -4,37 +4,50 @@ withDefaults(
     size?: number
   }>(),
   {
-    size: 30
+    size: 32
   }
 )
 </script>
 
 <template>
-  <svg
-    :width="size"
-    :height="size"
-    viewBox="0 0 36 36"
-    fill="none"
-    xmlns="http://www.w3.org/2000/svg"
+  <span
+    class="app-logo-mark"
+    :style="{
+      width: `${size}px`,
+      height: `${size}px`,
+      borderRadius: `${Math.round(size * 0.28)}px`
+    }"
     aria-hidden="true"
   >
-    <rect width="36" height="36" rx="9" fill="var(--accent)" />
-    <rect
-      x="7.5"
-      y="11"
-      width="21"
-      height="14.5"
-      rx="2.6"
-      stroke="white"
-      stroke-width="1.9"
-    />
-    <path
-      d="M8.8 12.6L18 19.2L27.2 12.6"
-      stroke="white"
-      stroke-width="1.9"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-    />
-    <circle cx="27.5" cy="9.5" r="3.2" fill="#38BDF8" stroke="var(--accent)" stroke-width="1.4" />
-  </svg>
+    <svg
+      :width="Math.round(size * 0.58)"
+      :height="Math.round(size * 0.58)"
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <path
+        fill="currentColor"
+        d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2m0 4-8 5-8-5V6l8 5 8-5z"
+      />
+    </svg>
+  </span>
 </template>
+
+<style scoped>
+.app-logo-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #ffffff;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--mh-accent, #1677ff) 76%, #ffffff) 0%,
+    var(--mh-accent, #1677ff) 100%
+  );
+  box-shadow:
+    0 2px 5px color-mix(in srgb, var(--mh-accent, #1677ff) 32%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+</style>

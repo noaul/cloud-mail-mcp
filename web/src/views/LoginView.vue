@@ -71,21 +71,19 @@ async function handleTokenLogin() {
       <Moon v-else :size="17" />
     </button>
 
-    <div class="login-card card">
+    <div class="login-card">
       <div class="login-head">
-        <BrandMark :size="38" />
+        <BrandMark :size="40" />
         <div class="login-head-text">
           <h1 class="login-title">Mail Hub MCP</h1>
           <p class="login-domain mono">mails.uov.me</p>
         </div>
       </div>
 
-      <div class="login-intro">
-        <div class="callout callout-info">
-          <ShieldCheck :size="17" class="callout-icon" />
-          <div>
-            管理员后台复用你在 <strong class="mono">mail.uov.me</strong> 已登录的主账号会话完成身份校验，无需在此输入密码。
-          </div>
+      <div class="callout callout-info">
+        <ShieldCheck :size="17" class="callout-icon" />
+        <div>
+          复用已登录的 <strong class="mono">mail.uov.me</strong> 主账号会话完成验证，无需输入密码。
         </div>
       </div>
 
@@ -94,8 +92,8 @@ async function handleTokenLogin() {
         class="btn btn-primary btn-lg login-cta"
         @click="goAdminLogin"
       >
-        <span>使用 mail.uov.me 主账号登录</span>
-        <ArrowRight :size="16" />
+        <span>使用主账号登录</span>
+        <ArrowRight :size="16" class="cta-arrow" />
       </button>
 
       <div class="fallback-divider">
@@ -105,7 +103,7 @@ async function handleTokenLogin() {
           @click="showFallback = !showFallback"
         >
           <KeyRound :size="14" />
-          <span>备用方式：粘贴 Cloud-Mail 登录令牌</span>
+          <span>备用：粘贴登录令牌</span>
           <ChevronUp v-if="showFallback" :size="14" />
           <ChevronDown v-else :size="14" />
         </button>
@@ -127,9 +125,6 @@ async function handleTokenLogin() {
             spellcheck="false"
             placeholder="粘贴主账号对应的 Cloud-Mail 登录令牌..."
           />
-          <span class="field-hint">
-            仅在无法通过浏览器会话跳转认证时使用，令牌仅提交至当前同域接口验证。
-          </span>
         </div>
 
         <div v-if="errorMsg" class="callout callout-danger">
@@ -148,7 +143,7 @@ async function handleTokenLogin() {
     </div>
 
     <p class="login-footnote">
-      独立管理控制台 · 仅向已授权主账号开放
+      统一邮箱 MCP 与 API 网关 · 仅限授权主账号
     </p>
   </div>
 </template>
@@ -156,6 +151,7 @@ async function handleTokenLogin() {
 <style scoped>
 .login-page {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -163,7 +159,9 @@ async function handleTokenLogin() {
   padding: 24px 16px;
   position: relative;
   background:
-    radial-gradient(circle at 50% -10%, var(--accent-soft), transparent 52%),
+    radial-gradient(45vmax 40vmax at -6% 2%, color-mix(in srgb, var(--mh-accent) 32%, transparent), transparent 70%),
+    radial-gradient(40vmax 36vmax at 6% 100%, color-mix(in srgb, #a78bfa 28%, transparent), transparent 70%),
+    radial-gradient(36vmax 32vmax at 100% -4%, color-mix(in srgb, #5eead4 22%, transparent), transparent 70%),
     var(--bg-canvas);
 }
 
@@ -175,12 +173,25 @@ async function handleTokenLogin() {
 
 .login-card {
   width: 100%;
-  max-width: 430px;
-  padding: 28px 26px 24px;
-  box-shadow: var(--shadow-md);
+  max-width: 420px;
+  padding: 30px 28px 26px;
+  border-radius: 20px;
+  background: var(--bg-surface);
+  border: 1px solid var(--mh-glass-border);
+  box-shadow:
+    var(--mh-glass-shadow),
+    0 0 0 1px var(--mh-glass-edge);
   display: flex;
   flex-direction: column;
   gap: 18px;
+  animation: login-rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+@keyframes login-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
 }
 
 .login-head {
@@ -191,7 +202,7 @@ async function handleTokenLogin() {
 
 .login-title {
   margin: 0;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 650;
   letter-spacing: -0.02em;
   color: var(--text-primary);
@@ -205,7 +216,27 @@ async function handleTokenLogin() {
 
 .login-cta {
   width: 100%;
+  height: 44px;
   justify-content: center;
+  font-weight: 600;
+  box-shadow: 0 8px 20px -8px color-mix(in srgb, var(--accent) 60%, transparent);
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.2s ease,
+    background-color 0.2s ease;
+}
+
+.login-cta:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 12px 24px -8px color-mix(in srgb, var(--accent) 66%, transparent);
+}
+
+.cta-arrow {
+  transition: transform 0.18s ease;
+}
+
+.login-cta:hover .cta-arrow {
+  transform: translateX(3px);
 }
 
 .fallback-divider {
@@ -224,8 +255,8 @@ async function handleTokenLogin() {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
-  border-radius: 6px;
+  padding: 5px 9px;
+  border-radius: 7px;
 }
 
 .fallback-toggle:hover {

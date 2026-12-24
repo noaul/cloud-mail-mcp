@@ -59,6 +59,12 @@ with sync_playwright() as p:
         page.locator('.dashboard').wait_for(timeout=5000)
         for group_title in ("邮箱管理","授权与接入","系统"):
             assert group_title in page.locator(".sidebar-nav").text_content()
+        if width >= 1000:
+            page.get_by_role("button", name="外观", exact=True).click()
+            page.get_by_role("button", name="酱紫", exact=True).click()
+            assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--mh-accent').trim()") == "#7c3aed"
+            page.get_by_role("button", name="拂晓蓝", exact=True).click()
+            page.get_by_role("button", name="关闭外观设置", exact=True).click()
         for tab in ["dashboard","inboxes","clients","external","api","drafts","logs","settings","guide"]:
             page.evaluate("(tab)=>location.hash=tab",tab)
             page.wait_for_timeout(160)
