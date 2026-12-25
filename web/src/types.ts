@@ -54,7 +54,21 @@ export interface DraftAttachment {
   name: string
 }
 
+export type DraftInput = {
+  text?:string
+  html?:string
+  template?:keyof typeof import('../../src/typography').templates
+  fontFamily?:keyof typeof import('../../src/typography').fonts
+  bodyFontSize?:number
+  headingFontSize?:number
+  heading?:string
+  lineHeight?:number
+  includeSignature?:boolean
+}
+
 export interface Draft {
+  revision: number
+  editor?: {input:DraftInput}
   id: string
   accountId: number
   to: string[]

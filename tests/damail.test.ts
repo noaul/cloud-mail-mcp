@@ -39,6 +39,13 @@ function createMockD1() {
       if (dedupe) dedupeIndex.set(dedupe, id);
       return { success: true, meta: { changes: 1 } };
     }
+    if (norm.startsWith("UPDATE external_drafts SET dedupe=NULL")) {
+      const row = externalDrafts.get(String(bindings[0]));
+      if (!row || row.client!==bindings[1]) throw new Error("different client");
+      if (row.dedupe) dedupeIndex.delete(row.dedupe);
+      row.dedupe=null;
+      return { success:true, meta:{changes:1} };
+    }
     if (norm.startsWith("UPDATE external_drafts SET remote = ? WHERE id = ? AND client = ?")) {
       const [remote, id, client] = bindings as [string, string, string];
       const row = externalDrafts.get(id);
@@ -75,6 +82,7 @@ function createMockD1() {
       const row = id ? externalDrafts.get(id) : undefined;
       return row && row.client === client ? { ...row } : null;
     }
+    if (norm.startsWith("SELECT signature FROM mail_signatures")) return null;
     throw new Error("Unexpected SQL first: " + norm);
   }
 
@@ -907,6 +915,51 @@ test("an interrupted upload cannot be listed or submitted as a complete draft", 
       assert.equal((await draft({ action: "submit", id })).isError, true);
       assert.equal((await draft(args)).isError, true);
       assert.equal(created, 1);
+    });
+  });
+});
+
+test("regional formatted drafts update in place without sending or leaking content",async()=>{
+  const {db}=createMockD1();
+  const env=makeEnv(db,{DAMAIL_GLOBAL_KEY:"test-global"});
+  const remote={id:42,accountId:9,status:"draft",revision:1};
+  let writes=0;
+  await withMockFetch((url,init)=>{
+    assert.equal(url.origin,"https://dmails.uov.me");
+    if(init.method==="GET")return Response.json(remote);
+    const payload=JSON.parse(String(init.body));
+    assert.equal(payload.bodyFormat,"html");
+    if(init.method==="POST"){
+      assert.equal(url.pathname,"/api/v1/drafts");
+      assert.match(payload.bodyHtml,/Times New Roman/);
+      assert.match(payload.bodyHtml,/line-height:1.5/);
+      assert.match(payload.body,/confidential/);
+      assert.equal(payload.includeSignature,false);
+    }else{
+      assert.equal(init.method,"PATCH");
+      assert.equal(url.pathname,"/api/v1/drafts/42");
+      assert.match(payload.bodyHtml,/Microsoft YaHei/);
+      assert.equal(payload.body,"revised");
+      assert.equal(payload.accountId,undefined);
+      remote.revision++;
+    }
+    writes++;
+    return Response.json({...remote,...payload});
+  },async()=>{
+    await withMcpClient(env,makeClient(),{accounts:["global:9"],permissions:["draft"]},async mcp=>{
+      const call=async(args:Record<string,unknown>)=>parseToolResult(await mcp.callTool({name:"external_email_draft",arguments:args}));
+      const input={accountId:"global:9",subject:"New",to:["a@example.org"],html:"<p>confidential</p>",template:"academic",includeSignature:false};
+      const created=await call(input);
+      assert.equal(created.isError,false,created.text);
+      assert.doesNotMatch(created.text,/confidential|bodyHtml/);
+      const edit={action:"update",id:created.json.id,body:"revised",template:"business",revision:1};
+      for(const extra of [{revision:5},{accountId:"global:9"},{html:"<img src=x>"},{body:undefined}]){
+        assert.equal((await call({...edit,...extra})).isError,true);
+      }
+      assert.equal((await call(edit)).json.revision,2);
+      remote.status="pending";
+      assert.equal((await call({...edit,revision:2})).isError,true);
+      assert.equal(writes,2);
     });
   });
 });

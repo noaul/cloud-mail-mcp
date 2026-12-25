@@ -26,7 +26,7 @@ async function setupAdminEnv() {
     }),
   )
   const d1 = (await mf.getD1Database('DB', 'test-admin-batch')) as unknown as D1Database
-  for (const m of ['001', '002', '003', '004']) {
+  for (const m of ['001', '002', '003', '004', '005']) {
     await d1.exec(readFileSync(new URL(`../migrations/${m}.sql`, import.meta.url), 'utf8'))
   }
 

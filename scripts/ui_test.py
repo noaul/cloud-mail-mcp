@@ -10,7 +10,7 @@ state["accounts"][0].update(source="primary",sourceName="主账号",callers=[])
 state["accounts"][1].update(source="desktop",sourceName="Codex",callers=[{"id":"phone","name":"手机"}])
 state["accounts"].append(dict(id=3,name="个人",email="manual@example.net",primary=False,managed=False,
     unread=0,group="手动创建",source="manual",sourceName="原邮箱手动创建",callers=[{"id":"desktop","name":"Codex"}]))
-state["drafts"]=[dict(id="demo",accountId=2,to=["sample@example.org"],subject="本周项目安排",text="计划　本周安排",html='<div style="font-size:18px"><h1 style="font-size:24px">计划</h1><p>本周安排</p></div>',created=int(time.time()*1000)-300000,status="draft")]
+state["drafts"]=[dict(id="demo",revision=42,accountId=2,to=["sample@example.org"],subject="本周项目安排",text="计划　本周安排",html='<div style="font-size:18px"><h1 style="font-size:24px">计划</h1><p>本周安排</p></div>',created=int(time.time()*1000)-300000,status="draft")]
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.environ.get('MCP_TEST_BROWSER'))
     for width in (390,1366):
@@ -28,6 +28,13 @@ with sync_playwright() as p:
                 route.fulfill(json=dict(configured=True,errors=[],grants=[],accounts=[
                     dict(id='cn:1',email='cn@example.org',name='国内',unread=2),
                     dict(id='global:1',email='abroad@example.org',name='国外',unread=4)]))
+            elif url.endswith('/api/signatures'):
+                data=route.request.post_data_json
+                if "signature" in data: posts.append(data)
+                route.fulfill(json={"signature":"Test "+data["account"]})
+            elif url.endswith('/api/drafts') and route.request.post_data_json["action"]=="preview":
+                posts.append(route.request.post_data_json)
+                route.fulfill(json={"html":"<p>预览标题</p>"})
             elif url.endswith('/api/externalGrant'):
                 posts.append(route.request.post_data_json)
                 route.fulfill(json={'ok':True})
@@ -177,10 +184,47 @@ with sync_playwright() as p:
                 assert preview.locator("p").evaluate("e=>getComputedStyle(e).fontSize")=="18px"
                 assert page.locator("iframe.mail-preview").get_attribute("sandbox")==""
                 assert "审批" not in page.locator("body").inner_text()
+                button=lambda name:page.get_by_role("button",name=name,exact=True)
+                dialog=page.get_by_role("dialog")
+                button("邮箱签名").click()
+                dialog.locator("select option[value='global:1']").wait_for(state="attached")
+                dialog.locator("select").select_option("global:1")
+                page.wait_for_function("document.querySelector('[aria-label=签名内容]').value==='Test global:1'")
+                dialog.locator("textarea").fill("Example")
+                button("保存签名").click()
+                dialog.wait_for(state="hidden")
+                assert posts[-1]=={'account':'global:1','signature':'Example'}
+                button("写邮件").click()
+                page.get_by_label("收件人",exact=True).fill("reader@example.org")
+                page.get_by_label("邮件主题",exact=True).fill("Project")
+                page.get_by_label("正文标题",exact=True).fill("项目进展")
+                page.get_by_label("模板",exact=False).select_option("academic")
+                text=page.get_by_label("正文内容")
+                text.fill("Test <Demo>")
+                text.select_text()
+                button("加粗").click()
+                assert text.input_value()=="<strong>Test &lt;Demo&gt;</strong>"
+                assert dialog.evaluate("e=>e.scrollWidth<=e.clientWidth+2")
+                if os.environ.get("MCP_TEST_SCREEN"):
+                    page.screenshot(path=str(Path(os.environ['MCP_TEST_SCREEN'])/f"compose-{width}.png"))
+                button("预览").click()
+                button("手机").click()
+                assert posts[-1]["input"]["bodyFontSize"]==16
+                assert posts[-1]["input"]["fontFamily"]=="times"
+                assert page.locator("iframe.preview").get_attribute("sandbox")==""
+                button("继续编辑").click()
+                button("保存草稿").click()
+                dialog.wait_for(state="hidden")
+                assert posts[-1]["action"]=="create"
+                button("编辑").click()
+                page.get_by_label("正文内容").fill("修改后")
+                button("保存草稿").click()
+                dialog.wait_for(state="hidden")
+                assert posts[-1]["fields"]["text"]=="修改后" and posts[-1]["revision"]==42 and posts[-1]["action"]=="update"
                 page.get_by_role("button",name="发送草稿",exact=True).click()
                 page.get_by_role("button",name="立即发送",exact=True).click()
                 page.get_by_role("button",name="立即发送",exact=True).wait_for(state="hidden")
-                assert posts[-1]==dict(id="demo",action="send")
+                assert posts[-1]==dict(id="demo",action="send",revision=42)
             if os.environ.get("MCP_TEST_SCREEN") and tab=="dashboard":
                 page.screenshot(path=str(Path(os.environ['MCP_TEST_SCREEN'])/('console-'+str(width)+'.png')))
         page.goto("https://mails.uov.me/docs")

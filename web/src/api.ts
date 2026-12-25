@@ -240,6 +240,7 @@ export function postBatchManageInboxes(
 }
 
 export interface DraftAction {
+  revision: number
   id: string
   action: 'send' | 'cancel'
 }

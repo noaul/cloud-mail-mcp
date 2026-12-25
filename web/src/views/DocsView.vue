@@ -12,7 +12,7 @@ const routes=[
   ['GET','/inboxes/{id}/messages','读取邮件','返回 messages。可选 query、unread、folder（inbox 或 sent）、limit（1–50）、before（邮件 ID）。'],
   ['GET','/messages/{id}?accountId=…','读取邮件','路径填邮件 ID，accountId 填邮箱 ID。返回主题、正文和附件信息。常见验证码会遮盖，读取正文仍属敏感权限。'],
   ['GET','/inboxes/{id}/code','读取验证码','仅查收件箱。支持 from、since、afterId、ai，详见下方。'],
-  ['POST','/messages/send','直接发信','传 accountId、to 字符串数组、subject 和 text 或 html。heading 设置正文标题，bodyFontSize 和 headingFontSize 分别指定正文与标题字号（默认 18、24 px）。立即发送。sent 表示通道已接收，unknown 或超时请先核对已发送记录。'],
+  ['POST','/messages/send','直接发信','传 accountId、to 字符串数组、subject 和 text 或 html。heading 设置正文标题，bodyFontSize 和 headingFontSize 分别指定正文与标题字号（默认 18、24 px）。template 选 daily、business、academic 或 notice，fontFamily 选 arial、yahei、simsun 或 times，lineHeight 为 1–2.5。includeSignature 设为 false 可关闭签名。立即发送。sent 表示通道已接收，unknown 或超时请先核对已发送记录。'],
   ['DELETE','/inboxes/{id}','删除邮箱','JSON 传 confirmEmail 完整地址。需要全局删除开关和密钥删除权限，仅软删除。']
 ]
 const snippets:Record<string,string>={

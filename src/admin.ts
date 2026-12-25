@@ -1,6 +1,7 @@
 import { z } from 'zod/v3'
 import { admin, day, digest, ensure, origin, policySchema, Problem, random, settingsSchema, Store } from './store'
-import { runMail } from './mail'
+import { bodySchema, loadSignature, mailBody } from './mail-body'
+import { draftPatch, runMail } from './mail'
 import { keyAdmin, listKeys } from './keys'
 import { listExternalAccounts } from './damail'
 import { externalGrant, externalList } from './external-grants'
@@ -120,9 +121,45 @@ export async function api(req:Request,db:Store){
         result=good(await externalGrant(db,body,listExternalAccounts));break
       }
       case 'drafts':{
-        const action=z.enum(['send','cancel']).parse(body.action)
-        await db.handleDraft(id(),action,s)
-        result=good();break
+        const action=z.enum(['create','update','send','cancel','preview']).parse(body.action)
+        const revision=z.number().int().positive().optional().parse(body.revision)
+        try{
+          if(action==='preview'){
+            const input=bodySchema.strict().parse(body.input)
+            const account=z.number().int().positive().parse(body.accountId)
+            const signature=await loadSignature(db.env.DB,String(account))
+            let quote=''
+            if(body.id){
+              const row=await db.stmt('SELECT accountId,updated,payload FROM drafts WHERE id=?',id()).first<{accountId:number,updated:number,payload:string}>()
+              ensure(row && row.accountId===account && row.updated===revision,'草稿已变更，请刷新',409)
+              quote=JSON.parse(row.payload).editor?.quote ?? ''
+            }
+            result=good(mailBody(input,quote,signature))
+          }else if(action==='create'){
+            const ctx=await db.context(admin,s)
+            const fields=z.record(z.unknown()).parse(body.fields)
+            ensure((await db.env.MAIL.call('accounts',{})).some((a:{id:number})=>a.id===fields.accountId),'发件邮箱不存在')
+            result=good(await runMail(ctx,'email_draft',{...fields,action:'create'}) as object)
+          }else{
+            ensure(revision,'请刷新后确认草稿版本')
+            result=good(await db.handleDraft(id(),action,s,revision,action==='update'?draftPatch.parse(body.fields):undefined) ?? {})
+          }
+        }catch(e){
+          if(e instanceof Problem || e instanceof z.ZodError)throw e
+          throw new Problem(e instanceof Error ? e.message : '草稿处理失败')
+        }
+        break
+      }
+      case 'signatures':{
+        const account=z.string().regex(/^(?:(?:cn|global):)?[1-9]\d*$/).parse(body.account)
+        const value=z.string().trim().max(2000).optional().parse(body.signature)
+        if(value!==undefined){
+          const accounts=account.includes(':')?(await listExternalAccounts(db.env)).accounts:await db.env.MAIL.call('accounts',{})
+          ensure(accounts.some((a:{id:number|string})=>String(a.id)===account),'邮箱不存在')
+          if(value)await db.stmt('INSERT OR REPLACE INTO mail_signatures VALUES(?,?)',account,value).run()
+          else await db.stmt('DELETE FROM mail_signatures WHERE account=?',account).run()
+        }
+        result=good({signature:await loadSignature(db.env.DB,account)});break
       }
       case 'inboxes': case 'manage': {
         if(path==='inboxes' && body.group===undefined)body.group='手动创建'
@@ -235,7 +272,7 @@ export async function api(req:Request,db:Store){
     ok=true
     return result
   }finally{
-    if(['keys','keys/update','keys/enable','keys/revoke','clients','clients/update','revoke','externalGrant','settings','drafts','test'].includes(path))
+    if(['keys','keys/update','keys/enable','keys/revoke','clients','clients/update','revoke','externalGrant','settings','signatures','drafts','test'].includes(path))
       await db.log(admin.name,path==='drafts'?'drafts.'+String(body.action).slice(0,12):path,ok)
   }
 }

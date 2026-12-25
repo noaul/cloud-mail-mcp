@@ -41,7 +41,7 @@ for(const key of connectors){
   }else if(bindings.get(key)==='secret_text')secrets.push({name:key,type:'inherit'})
 }
 assert.equal(secrets.length,2,'Missing DaMail credentials')
-for(const migration of ['001','002','003','004']){
+for(const migration of ['001','002','003','004','005']){
   const result=await query(readFileSync('migrations/'+migration+'.sql','utf8'))
   assert(result.every(r=>r.success),'Database migration failed')
 }

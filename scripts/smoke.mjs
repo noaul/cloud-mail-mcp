@@ -35,7 +35,7 @@ export async function smoke(query){
     const initialize=()=>call('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'release-check',version:'1'}})
     for(let i=0;i<8;i++){
       const info=(await initialize()).serverInfo
-      if(info.name==='mail-hub' && info.title==='Mail Hub MCP' && info.version==='1.2.0')break
+      if(info.name==='mail-hub' && info.title==='Mail Hub MCP' && info.version==='1.3.0')break
       assert(i<7,'Mail Hub MCP version not ready')
       await pause(2500)
     }
@@ -48,7 +48,7 @@ export async function smoke(query){
       // During a rollout consecutive requests may reach different Worker versions.
       const formatted=['email_compose','email_draft'].every(name=>{
         const fields=tools.find(t=>t.name===name)?.inputSchema.properties
-        return fields?.html && fields?.heading && fields?.bodyFontSize && fields?.headingFontSize
+        return fields?.html && fields?.heading && fields?.bodyFontSize && fields?.headingFontSize && fields?.template && fields?.lineHeight && fields?.fontFamily && fields?.includeSignature
       })
       if(formatted && tools.length===11 && create?.length.minimum===2 && create?.pattern && create?.startsWith && list?.domain && list?.source && send?.includes('立即发送'))break
       assert(i<5,'Expected formatted mail, mailbox filters, prefix rules and direct sending')

@@ -8,6 +8,7 @@ import {
   Send,
   XCircle
 } from 'lucide-vue-next'
+import ComposeDialog from '../components/ComposeDialog.vue'
 import BaseModal from '../components/BaseModal.vue'
 import {
   DRAFT_STATUS_META,
@@ -33,6 +34,12 @@ const emit = defineEmits<{
 }>()
 
 const toast = useToast()
+const editor=ref<{mode:'write'|'sign'; draft?:Draft}|null>(null)
+function saved(id?:string) {
+  editor.value=null
+  if(id){statusFilter.value='all';selectedId.value=id}
+  emit('refresh')
+}
 
 type FilterStatus = 'all' | DraftStatus
 const statusFilter = ref<FilterStatus>('all')
@@ -135,6 +142,7 @@ async function submitDraftAction() {
   try {
     await postDraftAction({
       id: draftModal.draft.id,
+      revision: draftModal.draft.revision,
       action: draftModal.action
     })
     const actionText = draftModal.action === 'send' ? '邮件已发送' : '已取消草稿'
@@ -174,7 +182,13 @@ async function submitDraftAction() {
           <span class="segmented-count">{{ statusCounts[tab.key] }}</span>
         </button>
       </div>
+      <div class="write-actions">
+        <button class="btn" @click="editor={mode:'sign'}">邮箱签名</button>
+        <button class="btn btn-primary" :disabled="!state.settings.enabled || !state.accounts.length" @click="editor={mode:'write'}">写邮件</button>
+      </div>
     </div>
+    <ComposeDialog v-if="editor" :state="state" :draft="editor.draft" :mode="editor.mode"
+      @saved="saved" @close="editor=null" @unauthorized="emit('unauthorized')" />
 
     <div v-if="filteredDrafts.length === 0" class="card">
       <div class="empty-state">
@@ -254,6 +268,7 @@ async function submitDraftAction() {
             v-if="activeDraft.status === 'pending' || activeDraft.status === 'draft'"
             class="detail-actions"
           >
+            <button class="btn" :disabled="!state.settings.enabled" @click="editor={mode:'write',draft:activeDraft}">编辑</button>
             <button type="button" class="btn btn-primary" :disabled="!state.settings.enabled" @click="openDraftModal(activeDraft,'send')">
               <Send :size="14" /> 发送草稿
             </button>
@@ -479,6 +494,7 @@ async function submitDraftAction() {
   word-break: break-word;
 }
 
+.write-actions { display:flex; gap:8px; margin-left:auto; }
 .detail-actions {
   display: flex;
   align-items: center;

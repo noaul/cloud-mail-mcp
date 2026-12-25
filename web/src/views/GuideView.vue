@@ -257,7 +257,7 @@ async function runConnectionTest() {
             <code class="mono">Authorization: Bearer &lt;TOKEN&gt;</code> 请求头。
           </li>
           <li>
-            授予客户端 <code class="mono">send</code> 权限后，客户端可以直接发送邮件。如只需保存，请明确要求保存草稿。
+            授予客户端 <code class="mono">send</code> 权限后，客户端可以直接发送邮件。如只需保存，请明确要求保存草稿。在「草稿与发件」中可编辑、预览和设置邮箱签名。
           </li>
         </ol>
 

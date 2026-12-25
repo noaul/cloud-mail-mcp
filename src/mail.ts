@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod/v3";
 import { generatePrefix, modes, type PrefixMode } from "./prefix";
 import { recognize } from "./codes";
-import { bodyFields, mailBody } from "./mail-body";
+import { bodyFields, bodySchema, mailBody, type Editor } from "./mail-body";
 
 type Args = Record<string, unknown>;
 type Account = { id: number; email: string; name: string };
@@ -19,8 +19,10 @@ export type MailContext = {
   group: (accountId: number, group?: string, primary?:boolean) => Promise<string>;
   source?: (accountId:number,primary:boolean) => string;
   quota: (kind: "create" | "send") => Promise<void>;
-  draft: (input: Letter, submit: boolean) => Promise<unknown>;
-  drafts: (action: "list" | "status" | "submit" | "cancel", id?: string) => Promise<unknown>;
+  signature?: (accountId:number) => Promise<string>;
+  updateDraft?: (id:string, patch:DraftPatch, revision?:number) => Promise<unknown>;
+  draft: (input: Letter, submit: boolean, editor?: Editor) => Promise<unknown>;
+  drafts: (action: "list" | "status" | "submit" | "cancel", id?: string, revision?:number) => Promise<unknown>;
   audit: (tool: string, ok: boolean, accountId?: number) => Promise<void>;
 };
 
@@ -49,6 +51,11 @@ const compose = z.object({
     base64: z.string().refine(validBase64, "请提供有效 Base64，单个附件最多 1 MiB"),
   }).strict()).max(10).optional(),
 }).strict();
+
+export const draftPatch = compose.omit({accountId:true,replyToId:true,forwardId:true,attachments:true})
+  .partial().extend({heading: z.string().trim().max(500).optional()}).strict()
+  .refine(value => Object.keys(value).length>0, "请提供修改内容");
+export type DraftPatch = z.infer<typeof draftPatch>;
 
 function requirePermission(ctx: MailContext, permission: string) {
   if (!ctx.permissions.includes(permission)) throw new Error("缺少权限 " + permission);
@@ -93,11 +100,15 @@ async function save(ctx: MailContext, input: z.infer<typeof compose>, submit: bo
       quote = "\n\n----- 转发邮件 -----\n" + mask(original.subject) + "\n" + mask(original.text);
     }
   }
-  const body = mailBody(input, quote);
+  if (!input.html && !input.text?.trim() && !quote && !attachments?.length)
+    throw new Error("请提供正文或附件，正文最多 200000 字符");
+  const signature = input.includeSignature === false ? "" : await ctx.signature?.(accountId) ?? "";
+  const body = mailBody(input, quote, signature);
+  const editor = submit ? undefined : {input:bodySchema.parse(input), quote, signature};
   if (body.text.length > 200000 || (!body.text.trim() && (body.html || !attachments?.length)))
     throw new Error("请提供正文或附件，正文最多 200000 字符");
   if (submit) await ctx.quota("send");
-  return receipt(await ctx.draft({accountId, to, subject, ...body, ...(replyToId ? {replyToId} : {}), ...(attachments ? {attachments} : {})}, submit));
+  return receipt(await ctx.draft({accountId, to, subject, ...body, ...(replyToId ? {replyToId} : {}), ...(attachments ? {attachments} : {})}, submit, editor));
 }
 
 // A storage adapter may return the full saved record, including file contents.
@@ -105,7 +116,7 @@ function receipt(value: unknown) {
   if (!value || typeof value !== "object") return value;
   return z.object({
     id: draftId.optional(), draftId: draftId.optional(),
-    status: z.string().optional(), ok: z.boolean().optional(),
+    revision: z.number().optional(), status: z.string().optional(), ok: z.boolean().optional(),
   }).parse(value);
 }
 
@@ -136,7 +147,7 @@ function define<S extends z.ZodRawShape>(
 }
 
 const draftMeta = z.object({
-  id: draftId, accountId: id, status: z.string(), subject: z.string().optional(),
+  id: draftId, accountId: id, revision:z.number().optional(), status: z.string(), subject: z.string().optional(),
   created: z.number().optional(), createdAt: z.union([z.string(), z.number()]).optional(),
 });
 function draftSummary(value: unknown) {
@@ -246,17 +257,24 @@ const tools = {
     await ctx.call("organize", args);
     return {...args, ok: true};
   }),
-  email_compose: define("立即发送、回复或转发邮件，仅在用户明确要求发送时调用。可传 text、html 或用 heading 和字号排版。结果为 unknown 时请核对已发送记录，勿自动重试。", "send",
+  email_compose: define("立即发送、回复或转发邮件，仅在用户明确要求发送时调用。支持 text、html、标题、模板、字体、行距和邮箱签名。结果为 unknown 时请核对已发送记录，勿自动重试。", "send",
     compose.shape, (ctx, args) => save(ctx, args, true)),
-  email_draft: define("create 保存草稿，list 列出，status/submit/cancel 按 id 查询、立即发送或取消。仅在用户明确要求时发送", "send", {
-    ...compose.partial().shape, id: draftId.optional(),
-    action: z.enum(["create", "list", "status", "submit", "cancel"]).default("create"),
-  }, async (ctx, {action, id, ...fields}, track) => {
+  email_draft: define("create 保存，update 按 id 修改收件人、主题、正文或样式，保留附件，heading 传空字符串清除标题。list 列出，status 查询，submit 立即发送，cancel 取消。修改及发送时建议传最新 revision。仅明确要求时发送", "send", {
+    ...compose.partial().shape, id: draftId.optional(), revision:id.optional(),
+    heading:z.string().trim().max(500).optional(),
+    action: z.enum(["create", "update", "list", "status", "submit", "cancel"]).default("create"),
+  }, async (ctx, {action, id, revision, ...fields}, track) => {
+    if (revision !== undefined && !["update","submit","cancel"].includes(action)) throw new Error("此操作不需要版本号");
+    if (action === "update") {
+      if (!id || !ctx.updateDraft) throw new Error("请提供有效草稿 id");
+      const row = await getDraft(ctx, id, track, true);
+      return receipt(await ctx.updateDraft(id,draftPatch.parse(fields),revision ?? row.revision));
+    }
     if (action === "create") {
       if (id) throw new Error("新草稿不能指定 id");
       return save(ctx, compose.parse(fields), false);
     }
-    if (Object.keys(fields).length) throw new Error("仅创建草稿时可提供邮件字段");
+    if (Object.keys(fields).length) throw new Error("仅创建或修改草稿时可提供邮件字段");
     if (action === "list") {
       if (id) throw new Error("列出草稿无需 id");
       const rows = await ctx.drafts("list");
@@ -271,8 +289,9 @@ const tools = {
     if (!id) throw new Error("请提供草稿 id");
     const row = await getDraft(ctx, id, track, action === "submit");
     if (action === "status") return row;
+    if (revision!==undefined && row.revision!==revision) throw new Error("草稿已变更，请重新确认");
     if (action === "submit") await ctx.quota("send");
-    return receipt(await ctx.drafts(action, id));
+    return receipt(await ctx.drafts(action, id, revision ?? row.revision));
   }),
   email_status: define("按草稿 id 查询发送状态", "send", { id: draftId },
     (ctx, {id}, track) => getDraft(ctx, id, track)),

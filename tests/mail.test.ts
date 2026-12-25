@@ -231,7 +231,7 @@ test("unsafe, empty and oversized formatting is rejected before quota or writes"
   for(const html of ['<script>alert(1)</script>', '<p onclick="x">x</p>', '<img src="x">', '<a href="jav&#97;script:x">x</a>', '<svg onload="x"></svg>', '<p style="color:red;background:url(a)">x</p>', '<p> </p>', '<div>'.repeat(50)+'x']) {
     await assert.rejects(run("email_compose",{...letter,html}));
   }
-  for (const extra of [{bodyFontSize:4},{headingFontSize:99},{bodyFontSize:18.5},{text:undefined}])
+  for (const extra of [{template:"unlisted"},{fontFamily:"url(x)"},{lineHeight:2.6},{lineHeight:0},{bodyFontSize:4},{headingFontSize:99},{bodyFontSize:18.5},{text:undefined}])
     await assert.rejects(run("email_compose",{...letter,...extra}));
   assert(!events.some(e=>e[0]==="draft"||e[0]==="quota"));
 });

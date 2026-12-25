@@ -39,7 +39,7 @@ export async function verifyRest({db,call,json,mf,base,mcp,token}) {
   const letter={accountId:6,to:['demo@example.org'],subject:'Test REST',text:'test'}
   assert.equal((await api('/messages/send',letter,other)).status,404)
   assert.equal((await (await api('/messages/send',letter)).json()).status,'sent')
-  const rich={...letter,subject:'REST rich',text:undefined,html:'<h1>Agenda</h1><p>Details</p>'}
+  const rich={...letter,subject:'REST rich',template:'business',fontFamily:'simsun',lineHeight:1.7,text:undefined,html:'<h1>Agenda</h1><p>Details</p>'}
   assert.equal((await api('/messages/send',{...rich,html:'<img src="https://example.org">'})).status,400)
   assert.equal((await (await api('/messages/send',rich)).json()).status,'sent')
   assert.equal((await del(6,first,box.email)).status,403)

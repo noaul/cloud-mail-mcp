@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod/v3";
+import { formatFields, loadSignature, mailBody, type BodyInput } from "./mail-body";
 import { recognize } from "./codes";
 import { digest, type Client, type Env } from "./store";
 
@@ -132,7 +133,7 @@ async function fetchDaMail(
   instance: InstanceId,
   path: string,
   opts: {
-    method?: "GET" | "POST";
+    method?: "GET" | "POST" | "PATCH";
     query?: Record<string, string | undefined>;
     jsonBody?: unknown;
     formData?: FormData;
@@ -199,7 +200,7 @@ async function fetchDaMailJson<T = unknown>(
   instance: InstanceId,
   path: string,
   opts: {
-    method?: "GET" | "POST";
+    method?: "GET" | "POST" | "PATCH";
     query?: Record<string, string | undefined>;
     jsonBody?: unknown;
     formData?: FormData;
@@ -341,6 +342,7 @@ type RawAttachmentMeta = {
 };
 
 type RawDraft = {
+  revision?: number;
   id: number;
   accountId: number;
   mode?: unknown;
@@ -429,6 +431,7 @@ function minimizeDraft(local: LocalDraftRow, remote: RawDraft, deduplicated?: bo
     : (Number.isFinite(Number(remote.attachmentCount)) ? Math.max(0, Math.trunc(Number(remote.attachmentCount))) : 0);
   return {
     id: local.id,
+    ...(Number.isSafeInteger(remote.revision) ? {revision:remote.revision} : {}),
     accountId: local.account,
     mode: typeof remote.mode === "string" ? remote.mode : "new",
     status: typeof remote.status === "string" ? remote.status : "unknown",
@@ -746,14 +749,28 @@ export function registerExternalTools(server: McpServer, env: Env, client: Clien
     },
   );
 
+  async function renderExternal(account:string, input:BodyInput) {
+    const signature = input.includeSignature === false ? "" : await loadSignature(env.DB,account);
+    const {text,html} = mailBody(input,"",signature);
+    if (text.length > 200000) throw new Error("排版后的正文过长");
+    return {
+      body:text,
+      ...(html ? {bodyHtml:html, bodyFormat:"html"} : {}),
+      // Preserve DaMail's own per-account signature unless a Hub signature replaces it.
+      ...(signature ? {includeSignature:false} : input.includeSignature!==undefined ? {includeSignature:input.includeSignature} : {}),
+    };
+  }
+
   // 6. Draft / reply / forward / list / status / submit for web approval (draft; no direct send/delete)
   register(
     "external_email_draft",
-    "管理外部邮件草稿：create 创建新草稿/回复/转发（按客户端隔离与去重），list 列出本客户端草稿，status 查询状态，submit 提交 DaMail 网页审批（不可直接发信或删除）",
+    "管理外部邮件草稿：create 新建/回复/转发，支持 body 或 html 和排版模板。update 按 id 修改未提交草稿，修改样式时须重传正文（按客户端隔离与去重），list 列出本客户端草稿，status 查询状态，submit 提交 DaMail 网页审批（不可直接发信或删除）",
     ["draft"],
     {
-      action: z.enum(["create", "list", "status", "submit"]).default("create"),
+      action: z.enum(["create", "update", "list", "status", "submit"]).default("create"),
       id: draftIdSchema.optional(),
+      revision: z.number().int().nonnegative().optional(),
+      ...formatFields,
       accountId: accountIdSchema.optional(),
       mode: z.enum(["new", "reply", "replyAll", "forward"]).optional(),
       sourceMessageId: messageIdSchema.optional(),
@@ -767,6 +784,32 @@ export function registerExternalTools(server: McpServer, env: Env, client: Clien
       attachments: z.array(attachmentInputSchema).max(10).optional(),
     },
     async args => {
+      const hasFormat = Object.keys(formatFields).some(k=>Object.hasOwn(args,k));
+      if (args.action !== "update" && args.revision !== undefined) throw new Error("仅修改草稿时可指定版本");
+      if (args.action === "update") {
+        if (!args.id || args.accountId || args.mode || args.sourceMessageId || args.attachments)
+          throw new Error("修改草稿需指定 id，不能更换账户、来源或附件");
+        const {row,parsed}=await loadLocalDraft(args.id);
+        const current=await fetchVerifiedRemoteDraft(parsed.instance,parsed.accountId,row.remote!);
+        if (current.status!=="draft") throw new Error("只能修改未提交的草稿");
+        if (args.revision!==undefined && args.revision!==current.revision) throw new Error("草稿已变更，请重新确认");
+        if ((Array.isArray(current.attachments) && current.attachments.length) || Number(current.attachmentCount)>0)
+          requirePermission("attachment");
+        const patch:Record<string,unknown>={};
+        for (const key of ["to","cc","bcc","subject","note","includeQuote"] as const)
+          if(args[key]!==undefined)patch[key]=args[key];
+        if (args.html || args.body?.trim()) {
+          Object.assign(patch,await renderExternal(row.account,{...args,text:args.body}));
+        } else if (hasFormat || args.body!==undefined) throw new Error("修改排版时请提供完整正文");
+        if (!Object.keys(patch).length) throw new Error("请提供修改内容");
+        // Do not return an edited draft for a subsequent retry of its original content.
+        await env.DB.prepare("UPDATE external_drafts SET dedupe=NULL WHERE id=? AND client=?").bind(row.id,client.id).run();
+        const updated=await fetchDaMailJson<RawDraft>(env,parsed.instance,`/api/v1/drafts/${row.remote}`,{method:"PATCH",jsonBody:patch});
+        if(!updated || Number(updated.id)!==Number(row.remote) || Number(updated.accountId)!==parsed.accountId)
+          throw new Error("草稿响应不匹配，请检查原草稿");
+        return minimizeDraft(row,updated);
+      }
+      if (hasFormat && args.action!=="create") throw new Error("仅创建或修改草稿时可指定排版");
       if (args.action === "list") {
         if (
           args.id !== undefined || args.mode !== undefined || args.sourceMessageId !== undefined ||
@@ -892,8 +935,8 @@ export function registerExternalTools(server: McpServer, env: Env, client: Clien
         }
       }
 
-      const bodyText = args.body ?? "";
-      if (mode === "new" && !bodyText.trim() && !args.attachments?.length) {
+      const rendered = await renderExternal(args.accountId,{...args,text:args.body});
+      if (mode === "new" && !args.html && !args.body?.trim() && !args.attachments?.length) {
         throw new Error("请提供正文或附件");
       }
 
@@ -912,7 +955,7 @@ export function registerExternalTools(server: McpServer, env: Env, client: Clien
         cc: args.cc ?? null,
         bcc: args.bcc ?? null,
         subject: args.subject ?? null,
-        body: bodyText,
+        ...rendered,
         includeQuote: args.includeQuote ?? null,
         note: args.note ?? null,
         attachments: attachmentDigests,
@@ -945,7 +988,7 @@ export function registerExternalTools(server: McpServer, env: Env, client: Clien
         const payload: Record<string, unknown> = {
           accountId: parsed.accountId,
           mode,
-          body: bodyText,
+          ...rendered,
         };
         if (args.sourceMessageId !== undefined) payload.sourceMessageId = args.sourceMessageId;
         if (args.to !== undefined) payload.to = args.to;

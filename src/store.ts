@@ -1,5 +1,6 @@
 import { z } from 'zod/v3'
-import type { MailContext } from './mail'
+import type { MailContext, DraftPatch } from './mail'
+import { bodySchema, editBody, loadSignature, mailBody, type Editor } from './mail-body'
 import { modes, problem } from './prefix'
 export const origin = 'https://mails.uov.me'
 export const endpoint = origin + '/mcp'
@@ -47,12 +48,12 @@ function describeBox(box:Box|undefined, primary:boolean) {
   const group=box?.default_manual&&!box.label?'手动创建':box?.label??(source==='manual'?'手动创建':'')
   return {source,sourceName,group,managed:!!box?.managed}
 }
-type Draft={id:string,accountId:number,client:string,created:number,status:string,payload:string}
+type Draft={id:string,accountId:number,client:string,created:number,updated:number,status:string,payload:string}
 type Letter=Parameters<MailContext['draft']>[0]
 function unpack(row:Draft) {
-  const {payload,...meta}=row
-  const letter: Letter=JSON.parse(payload)
-  return {...meta,...letter,attachments:letter.attachments?.map(({name})=>({name}))}
+  const {payload,updated,...meta}=row
+  const {editor,...letter}: Letter & {editor?:Editor}=JSON.parse(payload)
+  return {...meta,revision:updated,...letter,...(editor?{editor:{input:editor.input}}:{}),attachments:letter.attachments?.map(({name})=>({name}))}
 }
 function client(row:any):Client {
   const {policy,...info}=row
@@ -118,7 +119,7 @@ export class Store {
       call:async(action,args)=>{
         const result=await this.env.MAIL.call(action,args)
         if(action==='delete'){
-          await this.env.DB.batch([this.stmt('DELETE FROM boxes WHERE id=?',args.accountId),
+          await this.env.DB.batch([this.stmt('DELETE FROM boxes WHERE id=?',args.accountId),this.stmt('DELETE FROM mail_signatures WHERE account=?',String(args.accountId)),
             this.stmt('DELETE FROM box_origins WHERE id=?',args.accountId),this.stmt('DELETE FROM box_usage WHERE accountId=?',args.accountId)])
           boxes.delete(Number(args.accountId))
         }
@@ -157,8 +158,14 @@ export class Store {
           this.stmt('INSERT INTO box_usage (accountId,source,display,lastUsed) VALUES(?,?,?,?) ON CONFLICT(accountId,source) DO UPDATE SET lastUsed=max(lastUsed,excluded.lastUsed)',id,c.id,c.name,now)
         ])
       },
-      draft:async(letter,submit)=>{
-        const payload=JSON.stringify(letter)
+      signature:id=>loadSignature(this.env.DB,String(id)),
+      updateDraft:async(id,patch,revision)=>{
+        const row=await this.stmt('SELECT * FROM drafts WHERE client=? AND id=?',c.id,id).first<Draft>()
+        ensure(row && await allowed(row.accountId),'草稿不可访问')
+        return this.editDraft(row,patch,revision)
+      },
+      draft:async(letter,submit,editor)=>{
+        const payload=JSON.stringify(editor?{...letter,editor}:letter)
         ensure(new TextEncoder().encode(payload).length<=1800000,'正文和附件总量超出草稿容量')
         const id=crypto.randomUUID(), now=Date.now(), status=submit?'sending':'draft'
         // Atomically coalesce identical submissions from a retrying client.
@@ -168,18 +175,19 @@ export class Store {
           this.stmt("INSERT INTO drafts SELECT ?,?,?,?,?,?,? WHERE (SELECT id FROM retries WHERE key=?)=? AND (?='sending' OR (SELECT COUNT(*) FROM drafts WHERE client=? AND status IN ('pending','draft'))<100)",id,c.id,letter.accountId,status,payload,now,now,key,id,status,c.id)
         ])
         if(inserted.meta.changes){
-          if(!submit)return {id,status}
-          return this.deliver({id,accountId:letter.accountId,client:c.id,status,created:now,payload})
+          if(!submit)return {id,status,revision:now}
+          return this.deliver({id,accountId:letter.accountId,client:c.id,status,created:now,updated:now,payload})
         }
-        const prior=await this.stmt('SELECT drafts.id,status FROM retries JOIN drafts ON retries.id=drafts.id WHERE retries.key=? AND drafts.client=?',key,c.id).first()
+        const prior=await this.stmt(`SELECT drafts.id,status,updated revision FROM retries JOIN drafts ON retries.id=drafts.id WHERE retries.key=? AND drafts.client=?`,key,c.id).first()
         ensure(prior,'待处理草稿过多')
-        return prior
+        return prior.status==='draft' ? prior : {id:prior.id,status:prior.status}
       },
-      drafts:async(action,id)=>{
-        if(action==='list')return (await this.stmt('SELECT id,accountId,status,created,json_extract(payload,\'$.subject\') subject FROM drafts WHERE client=? ORDER BY created DESC LIMIT 100',c.id).all()).results
+      drafts:async(action,id,revision)=>{
+        if(action==='list')return (await this.stmt('SELECT id,accountId,status,created,updated revision,json_extract(payload,\'$.subject\') subject FROM drafts WHERE client=? ORDER BY created DESC LIMIT 100',c.id).all()).results
         const row=await this.stmt('SELECT * FROM drafts WHERE client=? AND id=?',c.id,id).first<Draft>()
         ensure(row && await allowed(row.accountId),'草稿不可访问')
         if(action==='status')return unpack(row)
+        ensure(revision===undefined || row.updated===revision,'草稿已变更，请重新确认',409)
         ensure(row.status==='draft'||row.status==='pending','草稿已处理')
         if(action==='cancel'){
           await this.transition(row,'rejected')
@@ -190,14 +198,49 @@ export class Store {
       }
     }
   }
+  async editDraft(row:Draft,patch:DraftPatch,revision?:number) {
+    ensure(['draft','pending'].includes(row.status),'草稿已处理',409)
+    ensure(revision===undefined || row.updated===revision,'草稿已变更，请重新确认',409)
+    const letter:Letter & {editor?:Editor}=JSON.parse(row.payload)
+    const {to,subject,...change}=patch
+    if(to)letter.to=to
+    if(subject)letter.subject=subject
+    if(Object.keys(change).length){
+      const previous=letter.editor
+      ensure(previous || !letter.html || change.html!==undefined || change.text!==undefined,'旧版富文本草稿请同时提供新正文')
+      const input=editBody(previous?.input ?? {text:letter.text},change)
+      if(!input.heading)delete input.heading
+      if(!change.template && change.fontFamily && change.bodyFontSize && change.headingFontSize && change.lineHeight)
+        delete input.template
+      const quote=previous?.quote ?? ''
+      const signature=input.includeSignature===false ? '' : previous && change.includeSignature===undefined
+        ? previous.signature : await loadSignature(this.env.DB,String(row.accountId))
+      ensure(input.html || input.text?.trim() || quote || letter.attachments?.length,'请提供正文或附件')
+      const body=mailBody(bodySchema.parse(input),quote,signature)
+      ensure(body.text.length<=200000 && (body.text.trim() || (!body.html && letter.attachments?.length)),'请检查正文长度或附件')
+      Object.assign(letter,{text:body.text,html:body.html,editor:{input,quote,signature}})
+    }
+    const payload=JSON.stringify(letter)
+    ensure(new TextEncoder().encode(payload).length<=1800000,'正文和附件总量超出草稿容量')
+    const next=Math.max(Date.now(),row.updated+1)
+    const [,result]=await this.env.DB.batch([
+      this.stmt('DELETE FROM retries WHERE id=? AND EXISTS (SELECT 1 FROM drafts WHERE id=? AND status=? AND updated=?)',row.id,row.id,row.status,row.updated),
+      this.stmt('UPDATE drafts SET payload=?,updated=? WHERE id=? AND status=? AND updated=?',payload,next,row.id,row.status,row.updated)
+    ])
+    ensure(result.meta.changes===1,'草稿已变更，请刷新',409)
+    return {id:row.id,status:row.status,revision:next}
+  }
   async transition(row:Draft,status:string){
-    const r=await this.stmt('UPDATE drafts SET status=?,updated=? WHERE id=? AND status=?',status,Date.now(),row.id,row.status).run()
-    ensure(r.meta.changes===1,'已处理，请刷新',409)
+    const updated=Math.max(Date.now(),row.updated+1)
+    const r=await this.stmt('UPDATE drafts SET status=?,updated=? WHERE id=? AND status=? AND updated=?',status,updated,row.id,row.status,row.updated).run()
+    ensure(r.meta.changes===1,'草稿已变更，请刷新',409)
+    row.updated=updated
   }
   async deliver(row:Draft){
     // Only the caller that acquired the sending state may contact the provider.
     try {
-      const sent=await this.env.MAIL.call('send',JSON.parse(row.payload))
+      const {editor:_,...letter}=JSON.parse(row.payload)
+      const sent=await this.env.MAIL.call('send',letter)
       ensure(sent?.id,'未收到发信结果')
       await this.transition(row,'sent')
       return {id:row.id,status:'sent'}
@@ -206,15 +249,18 @@ export class Store {
       return {id:row.id,status:'unknown'}
     }
   }
-  async handleDraft(id:string,action:'send'|'cancel',s:Settings) {
+  async handleDraft(id:string,action:'send'|'cancel'|'update',s:Settings,revision?:number,patch?:DraftPatch) {
     const row=await this.stmt('SELECT * FROM drafts WHERE id=?',id).first<Draft>()
     ensure(row && ['pending','draft'].includes(row.status),'邮件已处理',409)
+    ensure(revision===undefined || row.updated===revision,'草稿已变更，请重新确认',409)
     if(action==='cancel')return this.transition(row,'rejected')
     ensure(s.enabled,'服务已关闭')
-    const c=await this.getClient(row.client).catch(()=>{throw new Problem('授权已撤销，无法发件',403)})
+    const c=row.client==='admin'?admin:await this.getClient(row.client).catch(()=>{throw new Problem('授权已撤销，无法发件',403)})
     const ctx=await this.context(c,s)
     const data:Letter=JSON.parse(row.payload)
     ensure(c.permissions.includes('send') && await ctx.allowed(row.accountId) && row.accountId===data.accountId && (!data.attachments?.length||c.permissions.includes('attachment')),'客户端授权已变更',403)
+    if(action==='update' && patch)return this.editDraft(row,patch,revision)
+    ensure(action==='send')
     await this.quota(s,'send')
     await this.transition(row,'sending')
     const result=await this.deliver({...row,status:'sending'})
@@ -224,7 +270,7 @@ export class Store {
     const [domains,addresses,boxes,clients,drafts,logs,stats,usage]=await Promise.all([
       this.env.MAIL.call('domains',{}),this.env.MAIL.call('accounts',{}),this.boxes(),
       this.stmt('SELECT id,name,kind,policy,created FROM clients ORDER BY created DESC').all(),
-      this.stmt(`SELECT id,accountId,client,created,status,json_set(payload,'$.attachments',
+      this.stmt(`SELECT id,accountId,client,created,updated,status,json_set(payload,'$.attachments',
         (SELECT json_group_array(json_object('name',json_extract(value,'$.name'))) FROM json_each(payload,'$.attachments'))) payload
         FROM drafts ORDER BY status IN ('pending','draft') DESC,created DESC LIMIT 100`).all<Draft>(),
       this.stmt('SELECT tool,client,ok,created FROM logs ORDER BY created DESC LIMIT 200').all(),
