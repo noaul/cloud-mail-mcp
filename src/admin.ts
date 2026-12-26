@@ -5,6 +5,11 @@ import { draftPatch, runMail } from './mail'
 import { keyAdmin, listKeys } from './keys'
 import { listExternalAccounts } from './damail'
 import { externalGrant, externalList } from './external-grants'
+import {
+  connectDaMailWithLogin,
+  getExternalConnectorStatuses,
+  handleExternalConfig,
+} from './external-connectors'
 
 import { resolveSites } from './sites'
 export function redirect(location:string,cookie?:string) {
@@ -66,7 +71,11 @@ export async function api(req:Request,db:Store){
   }
   if(req.method==='GET'&&path==='externalList'){
     ensure(await logged(req,db),'请先登录',401)
-    return Response.json(await externalList(db,listExternalAccounts))
+    return Response.json(await externalList(await db.externalStore(),listExternalAccounts))
+  }
+  if(req.method==='GET'&&path==='externalConfig'){
+    ensure(await logged(req,db),'请先登录',401)
+    return Response.json({connectors:await getExternalConnectorStatuses(db.env)})
   }
   ensure(req.method==='POST','不支持的操作',405)
   sameOrigin(req,resolveSites(db.env).gateway)
@@ -117,10 +126,16 @@ export async function api(req:Request,db:Store){
         result=good();break
       }
       case 'externalList':{
-        result=good(await externalList(db,listExternalAccounts));break
+        result=good(await externalList(await db.externalStore(),listExternalAccounts));break
+      }
+      case 'externalConfig':{
+        result=good(await handleExternalConfig(db.env,body));break
+      }
+      case 'externalConnect':{
+        result=good(await connectDaMailWithLogin(db.env,body));break
       }
       case 'externalGrant':{
-        result=good(await externalGrant(db,body,listExternalAccounts));break
+        result=good(await externalGrant(await db.externalStore(),body,listExternalAccounts));break
       }
       case 'drafts':{
         const action=z.enum(['create','update','send','cancel','preview']).parse(body.action)
@@ -156,7 +171,7 @@ export async function api(req:Request,db:Store){
         const account=z.string().regex(/^(?:(?:cn|global):)?[1-9]\d*$/).parse(body.account)
         const value=z.string().trim().max(2000).optional().parse(body.signature)
         if(value!==undefined){
-          const accounts=account.includes(':')?(await listExternalAccounts(db.env)).accounts:await db.env.MAIL.call('accounts',{})
+          const accounts=account.includes(':')?(await listExternalAccounts(await db.externalEnv())).accounts:await db.env.MAIL.call('accounts',{})
           ensure(accounts.some((a:{id:number|string})=>String(a.id)===account),'邮箱不存在')
           if(value)await db.stmt('INSERT OR REPLACE INTO mail_signatures VALUES(?,?)',account,value).run()
           else await db.stmt('DELETE FROM mail_signatures WHERE account=?',account).run()
@@ -274,7 +289,7 @@ export async function api(req:Request,db:Store){
     ok=true
     return result
   }finally{
-    if(['keys','keys/update','keys/enable','keys/revoke','clients','clients/update','revoke','externalGrant','settings','signatures','drafts','test'].includes(path))
-      await db.log(admin.name,path==='drafts'?'drafts.'+String(body.action).slice(0,12):path,ok)
+    if(['keys','keys/update','keys/enable','keys/revoke','clients','clients/update','revoke','externalGrant','externalConfig','externalConnect','settings','signatures','drafts','test'].includes(path))
+      await db.log(admin.name,path==='drafts'?'drafts.'+String(body.action).slice(0,12):path==='externalConfig'?'externalConfig.'+String(body.action).slice(0,12):path,ok)
   }
 }

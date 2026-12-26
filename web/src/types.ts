@@ -158,6 +158,24 @@ export interface ExternalListResponse {
   errors: string[]
 }
 
+export type ExternalInstance = 'cn' | 'global'
+
+export interface ExternalConnectorStatus {
+  instance: ExternalInstance
+  origin: string
+  defaultOrigin: string
+  customOrigin: boolean
+  configured: boolean
+  source: 'db' | 'env' | 'none'
+  keyPreview: string
+  hasEnvFallback: boolean
+  updated: number | null
+}
+
+export interface ExternalConfigResponse {
+  connectors: Record<ExternalInstance, ExternalConnectorStatus>
+}
+
 export interface ExternalPermissionMeta {
   key: ExternalPermission
   label: string

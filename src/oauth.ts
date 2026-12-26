@@ -67,13 +67,14 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
     )
     if (!request.scope.includes('mail')) request.scope.push('mail')
 
-    const extConfigured = isExternalConfigured(db.env)
+    const extDb = await db.externalStore()
+    const extConfigured = isExternalConfigured(extDb.env)
     const [info, prompt, loadedAccounts, extList] = await Promise.all([
       oauth.describeConsent(request),
       oauth.beginConsent(request),
       db.listAccounts().catch(() => null),
       extConfigured
-        ? listExternalAccounts(db.env).catch(() => ({
+        ? listExternalAccounts(extDb.env).catch(() => ({
             accounts: [],
             errors: ['外部邮箱服务暂时不可用'],
           }))
@@ -371,6 +372,7 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
     grants.length > 0 || rawExtAccounts.length > 0,
     '请至少选择一项自建或第三方邮箱权限',
   )
+  const extDb = rawExtAccounts.length > 0 ? await db.externalStore() : db
   if (rawExtAccounts.length > 0) {
     ensure(
       rawExtGrants.length > 0,
@@ -378,7 +380,7 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
     )
     ensure(!rawExtGrants.includes('attachment') || rawExtGrants.includes('read') || rawExtGrants.includes('draft'),
       '第三方附件下载需读取权限，添加附件需草稿权限')
-    ensure(isExternalConfigured(db.env), '未配置外部邮箱服务')
+    ensure(isExternalConfigured(extDb.env), '未配置外部邮箱服务')
   }
 
   const rawMode = String(form.get('mode') || 'managed')
@@ -442,7 +444,7 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
 
   let validatedExtAccounts: string[] = []
   if (rawExtAccounts.length > 0) {
-    const remote = await listExternalAccounts(db.env).catch(() => null)
+    const remote = await listExternalAccounts(extDb.env).catch(() => null)
     ensure(remote, '无法获取外部邮箱账号列表，请稍后重试', 502)
     const validExtIds = new Set(
       (Array.isArray(remote.accounts) ? remote.accounts : []).map((a) =>
@@ -474,7 +476,7 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
   if (validatedExtAccounts.length > 0) {
     try {
       await externalGrant(
-        db,
+        extDb,
         {
           clientId: id,
           accounts: validatedExtAccounts,

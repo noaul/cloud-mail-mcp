@@ -3,6 +3,7 @@ import type { MailContext, DraftPatch } from './mail'
 import { bodySchema, editBody, loadSignature, mailBody, type Editor } from './mail-body'
 import { modes, problem } from './prefix'
 import { resolveSites, sites, type SiteEnv } from './sites'
+import { resolveExternalConnectors } from './external-connectors'
 export const origin = sites.gateway
 export const endpoint = origin + '/mcp'
 export function gatewayOrigin(env?: SiteEnv) { return resolveSites(env).gateway }
@@ -81,6 +82,12 @@ function client(row:any):Client {
 }
 export class Store {
   constructor(public env:Env){}
+  async externalEnv():Promise<Env>{
+    return (await resolveExternalConnectors(this.env)).env
+  }
+  async externalStore():Promise<Store>{
+    return new Store(await this.externalEnv())
+  }
   stmt(sql:string,...args:any[]) {
     const st=this.env.DB.prepare(sql)
     return args.length?st.bind(...args):st
@@ -351,7 +358,8 @@ export class Store {
       callers.set(row.accountId,entries)
     }
     const envSites=resolveSites(this.env)
-    return {settings:s,endpoint:envSites.gateway+'/mcp',portals:{cn:envSites.cn,global:envSites.global},domains,accounts:addresses.map((a:any)=>({...a,...describeBox(boxes.get(a.id),a.primary),callers:callers.get(a.id)??[]})),
+    const {connectors}=await resolveExternalConnectors(this.env)
+    return {settings:s,endpoint:envSites.gateway+'/mcp',portals:{cn:connectors.cn.origin,global:connectors.global.origin},domains,accounts:addresses.map((a:any)=>({...a,...describeBox(boxes.get(a.id),a.primary),callers:callers.get(a.id)??[]})),
       clients:clients.results.map(client),drafts:drafts.results.map(unpack),logs:logs.results.map(l=>({...l,ok:!!l.ok})),stats}
   }
   async clean(){

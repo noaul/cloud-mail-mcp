@@ -1,6 +1,9 @@
 import type {
   AccessMode,
   AppState,
+  ExternalConfigResponse,
+  ExternalConnectorStatus,
+  ExternalInstance,
   ExternalListResponse,
   Settings
 } from './types'
@@ -282,6 +285,76 @@ export function postExternalGrant(
   payload: ExternalGrantPayload
 ): Promise<{ ok?: boolean }> {
   return requestJson<{ ok?: boolean }>('/api/externalGrant', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  })
+}
+
+export function fetchExternalConfig(): Promise<ExternalConfigResponse> {
+  return requestJson<ExternalConfigResponse>('/api/externalConfig', {
+    method: 'GET',
+    cache: 'no-store'
+  })
+}
+
+export type ExternalConfigPayload =
+  | {
+      action: 'save'
+      instance: ExternalInstance
+      origin?: string
+      apiKey?: string
+    }
+  | {
+      action: 'test'
+      instance: ExternalInstance
+    }
+  | {
+      action: 'clear'
+      instance: ExternalInstance
+      keepOrigin?: boolean
+    }
+  | {
+      action: 'reset'
+      instance: ExternalInstance
+    }
+
+export interface ExternalConfigActionResult {
+  ok: boolean
+  connector: ExternalConnectorStatus
+  accountCount?: number
+  message?: string
+}
+
+export function postExternalConfig(
+  payload: ExternalConfigPayload
+): Promise<ExternalConfigActionResult> {
+  return requestJson<ExternalConfigActionResult>('/api/externalConfig', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  })
+}
+
+export interface ExternalConnectPayload {
+  instance: ExternalInstance
+  origin?: string
+  username: string
+  password: string
+  keyName?: string
+}
+
+export interface ExternalConnectResult {
+  ok: boolean
+  connector: ExternalConnectorStatus
+  accountCount: number
+  keyName: string
+  scopes: string[]
+  allAccounts: boolean
+}
+
+export function postExternalConnect(
+  payload: ExternalConnectPayload
+): Promise<ExternalConnectResult> {
+  return requestJson<ExternalConnectResult>('/api/externalConnect', {
     method: 'POST',
     body: JSON.stringify(payload)
   })

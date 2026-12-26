@@ -1,29 +1,46 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
   Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
+  FlaskConical,
   Globe,
   KeyRound,
   Loader2,
+  LogIn,
   Mail,
   RefreshCw,
+  RotateCcw,
   Search,
+  Settings2,
+  ShieldCheck,
+  Trash2,
   WifiOff
 } from 'lucide-vue-next'
+import BaseModal from '../components/BaseModal.vue'
 import {
   EXTERNAL_PERMISSION_LIST,
   type AppState,
   type Client,
   type ExternalAccount,
+  type ExternalConnectorStatus,
   type ExternalGrant,
+  type ExternalInstance,
   type ExternalListResponse,
   type NavTab
 } from '../types'
-import { ApiError, postExternalList } from '../api'
+import {
+  ApiError,
+  fetchExternalConfig,
+  postExternalConfig,
+  postExternalConnect,
+  postExternalList
+} from '../api'
 import {
   copyToClipboard,
   formatNumber,
@@ -45,24 +62,218 @@ const toast = useToast()
 
 import { serviceSites } from '../../../src/sites'
 const fallbackPortals = serviceSites(location.hostname.split('.').slice(1).join('.'))
+
+const connectors = ref<Record<ExternalInstance, ExternalConnectorStatus> | null>(null)
+const testingInstance = ref<ExternalInstance | null>(null)
+
 const PORTALS = computed(() => [
   {
-    key: 'cn',
+    key: 'cn' as const,
     region: '国内',
     name: '国内邮箱后台',
-    url: props.state.portals?.cn || fallbackPortals.cn,
+    url: connectors.value?.cn.origin || props.state.portals?.cn || fallbackPortals.cn,
     desc: '接入 QQ / Foxmail / 163，审批待发草稿',
-    badgeClass: 'badge-info'
+    badgeClass: 'badge-info',
+    connector: connectors.value?.cn ?? null
   },
   {
-    key: 'global',
+    key: 'global' as const,
     region: '国外',
     name: '国外邮箱后台',
-    url: props.state.portals?.global || fallbackPortals.global,
+    url: connectors.value?.global.origin || props.state.portals?.global || fallbackPortals.global,
     desc: '接入 Gmail / Outlook，审批待发草稿',
-    badgeClass: 'badge-accent'
+    badgeClass: 'badge-accent',
+    connector: connectors.value?.global ?? null
   }
-] as const)
+])
+
+function sourceBadge(connector: ExternalConnectorStatus | null): { label: string; tone: string } {
+  if (!connector) return { label: '读取中', tone: '' }
+  if (connector.source === 'db') return { label: '管理台密钥', tone: 'badge-success' }
+  if (connector.source === 'env') return { label: '环境变量', tone: 'badge-info' }
+  return { label: '未配置', tone: 'badge-warning' }
+}
+
+// Connector config / DaMail login modal state
+const configModal = reactive<{
+  open: boolean
+  instance: ExternalInstance
+  mode: 'login' | 'manual'
+  origin: string
+  username: string
+  password: string
+  keyName: string
+  apiKey: string
+  showKey: boolean
+  submitting: boolean
+  error: string
+}>({
+  open: false,
+  instance: 'cn',
+  mode: 'login',
+  origin: '',
+  username: 'admin',
+  password: '',
+  keyName: '',
+  apiKey: '',
+  showKey: false,
+  submitting: false,
+  error: ''
+})
+
+const activeModalConnector = computed(
+  () => connectors.value?.[configModal.instance] ?? null
+)
+
+function openConfigModal(instance: ExternalInstance, mode: 'login' | 'manual' = 'login') {
+  const current = connectors.value?.[instance]
+  configModal.instance = instance
+  configModal.mode = mode
+  configModal.origin = current?.origin || (instance === 'cn' ? fallbackPortals.cn : fallbackPortals.global)
+  configModal.username = 'admin'
+  configModal.password = ''
+  configModal.keyName = `Mail Hub MCP (${instance})`
+  configModal.apiKey = ''
+  configModal.showKey = false
+  configModal.error = ''
+  configModal.open = true
+}
+
+function closeConfigModal() {
+  if (configModal.submitting) return
+  configModal.open = false
+  configModal.password = ''
+  configModal.apiKey = ''
+  configModal.error = ''
+}
+
+async function handleTestInstance(instance: ExternalInstance) {
+  testingInstance.value = instance
+  try {
+    const res = await postExternalConfig({ action: 'test', instance })
+    if (connectors.value && res.connector) {
+      connectors.value = { ...connectors.value, [instance]: res.connector }
+    }
+    toast.success(res.message || `连接正常，可见 ${res.accountCount ?? 0} 个邮箱`)
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      emit('unauthorized')
+      return
+    }
+    toast.error(err instanceof ApiError ? err.message : '连接测试失败')
+  } finally {
+    testingInstance.value = null
+  }
+}
+
+async function handleSubmitConfig() {
+  configModal.error = ''
+  configModal.submitting = true
+  try {
+    const origin = configModal.origin.trim()
+    if (configModal.mode === 'login') {
+      if (!configModal.username.trim() || !configModal.password) {
+        configModal.error = '请输入 DaMail 管理员用户名和密码'
+        return
+      }
+      const res = await postExternalConnect({
+        instance: configModal.instance,
+        origin,
+        username: configModal.username.trim(),
+        password: configModal.password,
+        keyName: configModal.keyName.trim() || undefined
+      })
+      if (connectors.value && res.connector) {
+        connectors.value = { ...connectors.value, [configModal.instance]: res.connector }
+      }
+      configModal.password = ''
+      configModal.open = false
+      toast.success(`已通过 DaMail 授权全部账户与全部权限（检测到 ${res.accountCount} 个邮箱）`)
+      await loadExternal(false)
+    } else {
+      const apiKey = configModal.apiKey.trim()
+      if (!apiKey && !activeModalConnector.value?.configured) {
+        configModal.error = '请填写新的 DaMail API Key'
+        return
+      }
+      const res = await postExternalConfig({
+        action: 'save',
+        instance: configModal.instance,
+        origin,
+        ...(apiKey ? { apiKey } : {})
+      })
+      if (connectors.value && res.connector) {
+        connectors.value = { ...connectors.value, [configModal.instance]: res.connector }
+      }
+      configModal.apiKey = ''
+      configModal.open = false
+      toast.success(`密钥已验证并保存（检测到 ${res.accountCount ?? 0} 个邮箱）`)
+      await loadExternal(false)
+    }
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401 && !err.message.includes('DaMail')) {
+      configModal.open = false
+      emit('unauthorized')
+      return
+    }
+    configModal.error = err instanceof ApiError ? err.message : '保存失败，请检查站点与凭证'
+  } finally {
+    configModal.submitting = false
+  }
+}
+
+async function handleClearConnector() {
+  configModal.error = ''
+  configModal.submitting = true
+  try {
+    const res = await postExternalConfig({
+      action: 'clear',
+      instance: configModal.instance,
+      keepOrigin: true
+    })
+    if (connectors.value && res.connector) {
+      connectors.value = { ...connectors.value, [configModal.instance]: res.connector }
+    }
+    configModal.open = false
+    toast.success('已清除该站点密钥并停用连接')
+    await loadExternal(false)
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      configModal.open = false
+      emit('unauthorized')
+      return
+    }
+    configModal.error = err instanceof ApiError ? err.message : '清除失败'
+  } finally {
+    configModal.submitting = false
+  }
+}
+
+async function handleResetConnector() {
+  configModal.error = ''
+  configModal.submitting = true
+  try {
+    const res = await postExternalConfig({
+      action: 'reset',
+      instance: configModal.instance
+    })
+    if (connectors.value && res.connector) {
+      connectors.value = { ...connectors.value, [configModal.instance]: res.connector }
+    }
+    configModal.open = false
+    toast.success('已恢复为 Worker 环境变量默认配置')
+    await loadExternal(false)
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      configModal.open = false
+      emit('unauthorized')
+      return
+    }
+    configModal.error = err instanceof ApiError ? err.message : '恢复失败'
+  } finally {
+    configModal.submitting = false
+  }
+}
 
 const VALID_EXTERNAL_PERMS = new Set<string>(
   EXTERNAL_PERMISSION_LIST.map((item) => item.key)
@@ -138,9 +349,15 @@ async function loadExternal(manual = false) {
   requestError.value = ''
 
   try {
-    const res = await postExternalList()
+    const [res, cfg] = await Promise.all([
+      postExternalList(),
+      fetchExternalConfig().catch(() => null)
+    ])
     if (seq !== requestSeq) return
     normalizeExternal(res)
+    if (cfg?.connectors) {
+      connectors.value = cfg.connectors
+    }
     hasLoaded.value = true
     lastUpdatedAt.value = Date.now()
     if (manual) {
@@ -344,12 +561,9 @@ function resetAccountFilters() {
 
       <div class="card-body">
         <div class="portal-grid">
-          <a
+          <div
             v-for="portal in PORTALS"
             :key="portal.key"
-            :href="portal.url"
-            target="_blank"
-            rel="noopener noreferrer"
             class="portal-card"
           >
             <div class="portal-card-top">
@@ -358,12 +572,58 @@ function resetAccountFilters() {
                   {{ portal.region }}
                 </span>
                 <span class="portal-name">{{ portal.name }}</span>
+                <span class="badge" :class="sourceBadge(portal.connector).tone">
+                  {{ sourceBadge(portal.connector).label }}
+                </span>
               </div>
-              <ExternalLink :size="15" class="portal-link-ico" />
+              <a
+                :href="portal.url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn btn-ghost btn-icon btn-sm"
+                title="打开 DaMail 后台"
+                aria-label="打开 DaMail 后台"
+              >
+                <ExternalLink :size="14" class="portal-link-ico" />
+              </a>
             </div>
             <div class="portal-host mono">{{ portal.url }}</div>
-            <div class="portal-desc">{{ portal.desc }}</div>
-          </a>
+            <div class="portal-desc">
+              {{ portal.desc }}
+              <span v-if="portal.connector?.keyPreview" class="portal-key-preview mono">
+                · 密钥 {{ portal.connector.keyPreview }}
+              </span>
+            </div>
+            <div class="portal-actions">
+              <button
+                type="button"
+                class="btn btn-sm btn-primary"
+                @click="openConfigModal(portal.key, 'login')"
+              >
+                <LogIn :size="13" />
+                <span>DaMail 登录授权</span>
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm"
+                @click="openConfigModal(portal.key, 'manual')"
+              >
+                <Settings2 :size="13" />
+                <span>更换密钥</span>
+              </button>
+              <button
+                v-if="portal.connector?.configured"
+                type="button"
+                class="btn btn-sm"
+                :disabled="testingInstance === portal.key"
+                @click="handleTestInstance(portal.key)"
+              >
+                <Loader2 v-if="testingInstance === portal.key" :size="13" class="spin" />
+                <FlaskConical v-else :size="13" />
+                <span>测试</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -410,7 +670,7 @@ function resetAccountFilters() {
 
     <div v-if="hasLoaded && !configured" class="callout callout-warning">
       <AlertTriangle :size="17" class="callout-icon" />
-      <div>尚未配置外部邮箱服务密钥。</div>
+      <div>尚未配置外部邮箱服务密钥，可点击上方「DaMail 登录授权」或「更换密钥」完成接入。</div>
     </div>
 
     <!-- Summary KPIs -->
@@ -621,6 +881,199 @@ function resetAccountFilters() {
         </table>
       </div>
     </section>
+
+    <!-- DaMail Connector / Key Management Modal -->
+    <BaseModal
+      :open="configModal.open"
+      :title="configModal.instance === 'cn' ? '配置国内 DaMail 连接' : '配置国外 DaMail 连接'"
+      subtitle="支持直接登录 DaMail 自动签发全部账户与全部权限密钥，或手动更换 API Key"
+      :closable="!configModal.submitting"
+      @close="closeConfigModal"
+    >
+      <div class="segmented modal-mode-switch" role="tablist" aria-label="连接方式">
+        <button
+          type="button"
+          class="segmented-btn"
+          :class="{ active: configModal.mode === 'login' }"
+          @click="configModal.mode = 'login'; configModal.error = ''"
+        >
+          <LogIn :size="13" />
+          <span>DaMail 登录授权</span>
+        </button>
+        <button
+          type="button"
+          class="segmented-btn"
+          :class="{ active: configModal.mode === 'manual' }"
+          @click="configModal.mode = 'manual'; configModal.error = ''"
+        >
+          <KeyRound :size="13" />
+          <span>手动更换 API Key</span>
+        </button>
+      </div>
+
+      <div v-if="activeModalConnector" class="connector-meta-row">
+        <span class="badge" :class="sourceBadge(activeModalConnector).tone">
+          {{ sourceBadge(activeModalConnector).label }}
+        </span>
+        <span v-if="activeModalConnector.keyPreview" class="mono connector-preview">
+          当前密钥：{{ activeModalConnector.keyPreview }}
+        </span>
+        <span v-else class="connector-preview">当前未绑定密钥</span>
+      </div>
+
+      <form id="external-connector-form" class="modal-form" @submit.prevent="handleSubmitConfig">
+        <div class="field">
+          <label class="field-label" for="ext-origin">DaMail 站点地址</label>
+          <input
+            id="ext-origin"
+            v-model="configModal.origin"
+            type="url"
+            class="input mono"
+            placeholder="https://damail.example.org"
+            autocomplete="off"
+          />
+          <span class="field-hint">
+            填写不含路径与末尾斜杠的 HTTPS 地址；留空则沿用默认地址
+            <code class="mono">{{ activeModalConnector?.defaultOrigin }}</code>。
+          </span>
+        </div>
+
+        <template v-if="configModal.mode === 'login'">
+          <div class="callout callout-info">
+            <ShieldCheck :size="16" class="callout-icon" />
+            <div>
+              登录验证后将自动向 DaMail 签发<strong>全部账户 + 全部权限</strong>（<code class="mono">read / organize / draft / send / automation</code>）的专用密钥并写入网关。密码仅用于本次登录，不会被保存，也不会退出你当前的网页会话。
+            </div>
+          </div>
+
+          <div class="modal-grid-2">
+            <div class="field">
+              <label class="field-label" for="ext-user">DaMail 用户名</label>
+              <input
+                id="ext-user"
+                v-model="configModal.username"
+                type="text"
+                class="input"
+                autocomplete="username"
+                placeholder="admin"
+              />
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="ext-pass">DaMail 密码</label>
+              <input
+                id="ext-pass"
+                v-model="configModal.password"
+                type="password"
+                class="input"
+                autocomplete="current-password"
+                placeholder="输入 DaMail 登录密码"
+              />
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="ext-key-name">签发密钥备注名</label>
+            <input
+              id="ext-key-name"
+              v-model="configModal.keyName"
+              type="text"
+              class="input"
+              maxlength="100"
+              placeholder="Mail Hub MCP"
+            />
+          </div>
+        </template>
+
+        <template v-else>
+          <div class="field">
+            <label class="field-label" for="ext-api-key">DaMail API Key</label>
+            <div class="key-input-wrap">
+              <input
+                id="ext-api-key"
+                v-model="configModal.apiKey"
+                :type="configModal.showKey ? 'text' : 'password'"
+                class="input mono"
+                autocomplete="off"
+                spellcheck="false"
+                :placeholder="activeModalConnector?.configured ? '粘贴新的 dm_... 密钥（留空则仅更新地址）' : '粘贴 dm_... 开头的 DaMail API Key'"
+              />
+              <button
+                type="button"
+                class="btn btn-ghost btn-icon btn-sm"
+                :aria-label="configModal.showKey ? '隐藏密钥' : '显示密钥'"
+                @click="configModal.showKey = !configModal.showKey"
+              >
+                <EyeOff v-if="configModal.showKey" :size="15" />
+                <Eye v-else :size="15" />
+              </button>
+            </div>
+            <span class="field-hint">
+              建议在 DaMail 创建具备全部账户与全部权限的 API Key；保存前会自动测试连通性。
+            </span>
+          </div>
+        </template>
+
+        <div v-if="configModal.error" class="callout callout-danger">
+          <AlertTriangle :size="15" class="callout-icon" />
+          <span>{{ configModal.error }}</span>
+        </div>
+      </form>
+
+      <template #footer>
+        <div class="modal-footer-split">
+          <div class="modal-footer-left">
+            <button
+              v-if="activeModalConnector?.configured"
+              type="button"
+              class="btn btn-sm btn-danger"
+              :disabled="configModal.submitting"
+              @click="handleClearConnector"
+            >
+              <Trash2 :size="13" />
+              <span>清除密钥</span>
+            </button>
+            <button
+              v-if="activeModalConnector && (activeModalConnector.source === 'db' || (activeModalConnector.source === 'none' && activeModalConnector.hasEnvFallback) || activeModalConnector.customOrigin)"
+              type="button"
+              class="btn btn-sm"
+              :disabled="configModal.submitting"
+              @click="handleResetConnector"
+            >
+              <RotateCcw :size="13" />
+              <span>恢复环境变量</span>
+            </button>
+          </div>
+          <div class="modal-footer-right">
+            <button
+              type="button"
+              class="btn"
+              :disabled="configModal.submitting"
+              @click="closeConfigModal"
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              form="external-connector-form"
+              class="btn btn-primary"
+              :disabled="configModal.submitting"
+            >
+              <Loader2 v-if="configModal.submitting" :size="14" class="spin" />
+              <LogIn v-else-if="configModal.mode === 'login'" :size="14" />
+              <KeyRound v-else :size="14" />
+              <span>
+                {{
+                  configModal.submitting
+                    ? (configModal.mode === 'login' ? '正在登录授权...' : '正在验证保存...')
+                    : (configModal.mode === 'login' ? '登录并授权' : '验证并保存')
+                }}
+              </span>
+            </button>
+          </div>
+        </div>
+      </template>
+    </BaseModal>
   </div>
 </template>
 
@@ -707,6 +1160,79 @@ function resetAccountFilters() {
 .portal-desc {
   font-size: 12px;
   color: var(--text-muted);
+}
+
+.portal-key-preview {
+  color: var(--text-secondary);
+}
+
+.portal-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.modal-mode-switch {
+  width: fit-content;
+}
+
+.connector-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.connector-preview {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.modal-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.key-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.key-input-wrap .input {
+  flex: 1;
+}
+
+.modal-footer-split {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.modal-footer-left,
+.modal-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 600px) {
+  .modal-grid-2 {
+    grid-template-columns: 1fr;
+  }
 }
 
 .banner-with-action {

@@ -66,6 +66,7 @@ try{
   await db.exec(readFileSync('migrations/003.sql','utf8'))
   for(let i=0;i<2;i++)await db.exec(readFileSync('migrations/004.sql','utf8'))
   await db.exec(readFileSync('migrations/005.sql','utf8'))
+  await db.exec(readFileSync('migrations/006.sql','utf8'))
   const migrate=()=>db.exec(readFileSync('migrations/002.sql','utf8'))
   await db.exec("INSERT INTO boxes VALUES(5,1,'',42);")
   await db.exec("INSERT INTO logs VALUES('inbox_create','管理台',1,5,43);")
@@ -277,7 +278,7 @@ const mf2=new Miniflare(convertV4MiniflareOptions({workers:[
 ]}))
 try{
   const db2=await mf2.getD1Database('DB','gateway')
-  for(const m of ['001','002','003','004','005'])await db2.exec(readFileSync('migrations/'+m+'.sql','utf8'))
+  for(const m of ['001','002','003','004','005','006'])await db2.exec(readFileSync('migrations/'+m+'.sql','utf8'))
   assert.equal((await mf2.dispatchFetch(base+'/health')).status,404)
   assert.equal((await mf2.dispatchFetch(customBase+'/health')).status,200)
   const loginRes=await mf2.dispatchFetch(customBase+'/admin/login',{redirect:'manual'})

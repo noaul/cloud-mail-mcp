@@ -193,7 +193,7 @@ node scripts/verify.mjs
 4. Cloudflare Workers Builds 会自动运行 `npm run build`（自动安装 `web/` 依赖并打包 `dist/worker.mjs`）和 `npm run deploy`（按绑定名执行 `wrangler d1 migrations apply DB --remote` 并上传 Worker）。
 5. **部署后建议**：
    - 为网关绑定自定义域名（并在 `GATEWAY_ORIGIN` 中保持一致），关闭 `workers.dev` 公开预览。
-   - 若需接入第三方邮箱（DaMail），再在 Worker 的 **Settings → Variables and Secrets** 中按需添加 Secret：`DAMAIL_CN_KEY` 和/或 `DAMAIL_GLOBAL_KEY`，并填写对应的 `DAMAIL_CN_ORIGIN` / `DAMAIL_GLOBAL_ORIGIN`。
+   - 若需接入第三方邮箱（DaMail），可直接登录管理台进入「第三方邮箱」页面，使用 **「DaMail 登录授权」**（自动签发全部账户与全部权限密钥，不保存登录密码）或 **「更换密钥」** 手动配置并随时切换，无需重新部署；也支持在 Worker **Settings → Variables and Secrets** 中设置 `DAMAIL_CN_KEY` / `DAMAIL_GLOBAL_KEY` 作为默认环境变量。
 
 ### 方式二：本地 Wrangler CLI 部署
 

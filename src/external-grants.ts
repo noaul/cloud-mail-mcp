@@ -66,7 +66,7 @@ function unique<T>(items: readonly T[]): T[] {
 }
 
 function redactSecrets(text: string, env: Pick<Env, 'DAMAIL_CN_KEY' | 'DAMAIL_GLOBAL_KEY'>): string {
-  let out = String(text)
+  let out = String(text).replace(/\bdm_[A-Za-z0-9\-._~+/=]+\b/g, '[redacted]')
   for (const secret of [env.DAMAIL_CN_KEY, env.DAMAIL_GLOBAL_KEY]) {
     const trimmed = secret?.trim()
     if (trimmed) out = out.replaceAll(trimmed, '[redacted]')

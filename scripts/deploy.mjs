@@ -96,7 +96,7 @@ const sites={
   cn:resolvedVars.DAMAIL_CN_ORIGIN || `https://damail.${mailZone}`,
   global:resolvedVars.DAMAIL_GLOBAL_ORIGIN || `https://dmails.${mailZone}`,
 }
-for(const migration of ['001','002','003','004','005']){
+for(const migration of ['001','002','003','004','005','006']){
   const result=await query(readFileSync('migrations/'+migration+'.sql','utf8'))
   assert(result.every(r=>r.success),'Database migration failed')
 }
