@@ -1,11 +1,78 @@
 # Mail Hub MCP
 
-在 Cloudflare Workers 上为自建邮箱和第三方邮箱提供统一的 MCP 接口。管理员可以给每个客户端分配不同的邮箱和操作权限。需要脚本自动建箱或提取验证码时，可单独签发 REST API 密钥。
+在 Cloudflare Workers 上为自建域名邮箱（[Cloud Mail](https://github.com/maillab/cloud-mail)）和第三方聚合邮箱（[DaMail](https://github.com/gopkg-dev/damail)）提供统一的远程 MCP 网关、管理台与 REST API。管理员可以按客户端精细分配邮箱范围与操作权限；需要脚本自动建箱或提取验证码时，可单独签发隔离的 REST API 密钥。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/mail-hub-dark.png">
   <img src="docs/mail-hub-light.png" alt="使用示例数据的 Mail Hub 管理台，显示服务地址、草稿、调用统计和配额">
 </picture>
+
+## 对接的上游项目
+
+本项目本身不是独立的邮件服务器，而是运行在 Cloudflare Workers 上的统一 MCP 聚合与权限网关，面向以下两类开源自托管邮箱项目提供远程 MCP 接口（以及面向自建邮箱的 REST API）：
+
+| 上游项目 | 定位与覆盖邮箱 | 网关接入方式 | 提供的能力与边界 |
+| --- | --- | --- | --- |
+| **[Cloud Mail](https://github.com/maillab/cloud-mail)** (`maillab/cloud-mail`) | 基于 Cloudflare Workers、Email Routing、D1/KV/R2 的自建域名邮箱平台 | 通过 Cloudflare Service Binding (`MAIL` → `MailMcpBridge`) 进行 Worker 间 RPC 调用，复用 `/mcp-connect` 主账号登录交接页，无需直连其数据库 | 提供 11 个自建邮箱 MCP 工具及 `/api/v1` REST API，覆盖建箱、分组、收信、附件、草稿、直接发信、软删除与验证码提取 |
+| **[DaMail](https://github.com/gopkg-dev/damail)** (`gopkg-dev/damail`) | 自托管多邮箱聚合中心，通过 IMAP IDLE / SMTP、Microsoft Graph 同步主流第三方邮箱 | 通过受限 HTTPS API（`/api/v1/*`，校验证书主机并禁用重定向）同时对接**国内**（`cn`，如 QQ / Foxmail / 163）与**海外**（`global`，如 Gmail / Outlook）两套独立实例 | 按客户端显式授权动态暴露 `external_*` 工具，支持查信、附件、标记及草稿；不提供直接发信或删除，草稿提交后在 DaMail 网页人工审批 |
+
+## 系统架构
+
+```mermaid
+flowchart TB
+  subgraph Clients["调用方"]
+    AI["AI 客户端<br/>ChatGPT · Gemini · Codex · Claude 等"]
+    Script["自动化脚本 / 应用"]
+    Browser["管理员浏览器"]
+  end
+
+  subgraph Gateway["Mail Hub MCP 网关（单一 Cloudflare Worker）"]
+    direction TB
+    Entry["入口与鉴权<br/>/mcp (OAuth 2.1 / Bearer) · /api/v1 (API Key)<br/>/ 管理台 (内联 Vue 3) · /docs"]
+    Core["权限与邮件处理层<br/>邮箱范围隔离 · 验证码遮盖与提取<br/>受限 HTML 排版与签名 · 草稿去重/乐观锁 · 配额与审计"]
+    Storage["网关独立存储与定时任务<br/>D1 (策略/分组/草稿/签名/配额/审计) · KV (OAuth 状态)<br/>Workers AI (可选验证码兜底) · Cron (每日 03:15 UTC 清理)"]
+    Entry --> Core
+    Core --> Storage
+  end
+
+  subgraph SelfHosted["自建域名邮箱 · Cloud Mail (maillab/cloud-mail)"]
+    CM["cloud-mail Worker<br/>MailMcpBridge + /mcp-connect<br/>(自有 D1 / R2)"]
+    Inbound["收信：Cloudflare Email Routing"]
+    Outbound["发信：Cloudflare Email / Resend / SMTP"]
+    Inbound --> CM
+    CM --> Outbound
+  end
+
+  subgraph External["第三方聚合邮箱 · DaMail (gopkg-dev/damail)"]
+    DMCN["国内 DaMail 实例<br/>damail.example.org (cn:*)"]
+    DMGL["海外 DaMail 实例<br/>dmails.example.org (global:*)"]
+    ExtCN["QQ / Foxmail / 163<br/>(IMAP / SMTP)"]
+    ExtGL["Gmail / Outlook 等<br/>(IMAP / SMTP / Graph)"]
+    DMCN <--> ExtCN
+    DMGL <--> ExtGL
+  end
+
+  AI -->|"Streamable HTTP /mcp"| Entry
+  Script -->|"REST /api/v1"| Entry
+  Browser -->|"管理台 /api/*"| Entry
+  Browser -.->|"主账号登录交接 /mcp-connect"| CM
+
+  Core -->|"Service Binding: MAIL"| CM
+  Core -->|"HTTPS /api/v1/* (DAMAIL_CN_KEY)"| DMCN
+  Core -->|"HTTPS /api/v1/* (DAMAIL_GLOBAL_KEY)"| DMGL
+```
+
+### 收发邮件与自建邮箱链路
+
+- **自建域名邮箱管理**：管理员、获授权的 MCP 客户端或 REST 密钥均可在 `cloud-mail` 可用域名下创建新地址（指定前缀或按字符规则生成）、改名、分组与受控软删除。网关在自有 D1 中维护托管标记、创建来源、分组及近 30 天调用记录，按客户端策略隔离可见邮箱，并拒绝恢复已删除的旧地址。
+- **自建邮箱收信**：公网邮件经 **Cloudflare Email Routing** 路由到 `cloud-mail` Worker 解析入库（正文存 D1、附件存 R2）。MCP 客户端调用 `email_search` / `email_read` / `email_attachment` 时，网关校验范围并对主题、正文和附件名自动遮盖常见验证码；脚本可使用仅含 `code` 权限的 REST API（`GET /api/v1/inboxes/{id}/code`）提取近期验证码，默认走本地规则，按需调用 Workers AI 兜底。
+- **自建邮箱发信**：`email_compose`、草稿 `submit`、管理台发件及 REST `POST /api/v1/messages/send` 均经过网关统一处理——使用 `parse5` 白名单重建受限 HTML、套用排版模板与独立邮箱签名、执行每日配额扣减及 5 分钟原子去重，再经 `MAIL` Service Binding 交由 `cloud-mail` 的出站通道（Cloudflare Email / Resend / SMTP 等）立即投递。草稿更新与提交受 `revision` 乐观锁保护，结果未明时记为 `unknown` 防止重复发信。
+- **第三方邮箱收信与审批发信**：国内与海外两套 **DaMail** 实例分别通过 IMAP IDLE / Microsoft Graph 与上游邮箱服务商同步邮件并执行实际发信。网关按 `cn:<id>` / `global:<id>` 命名空间聚合账号，单台离线不影响另一台；读信同样遮盖验证码并限制正文长度与附件大小；写信仅开放 `external_email_draft`，网关完成富文本排版渲染与客户端隔离去重后写入对应 DaMail，提交后进入 DaMail 网页审批队列，人工确认后才由 DaMail 发出。
+
+### 网关核心模块
+
+- **入口与协议层**（`src/index.ts`、`src/oauth.ts`、`src/admin.ts`、`src/rest.ts`）：单一 Cloudflare Worker 承载 Streamable HTTP MCP、OAuth 2.1 动态注册与 PKCE S256、REST API，以及构建时内联打包的 Vue 3 管理台（`web/`）和 `/docs` 文档页。
+- **邮箱适配与安全层**（`src/mail.ts`、`src/damail.ts`、`src/external-grants.ts`、`src/mail-body.ts`、`src/codes.ts`、`src/keys.ts`、`src/store.ts`）：封装自建邮箱与双 DaMail 工具集、策略与外部授权校验、受限 HTML 清洗与排版、验证码识别遮盖、密钥限流及 D1 持久化存储。
 
 ## 接入已有实例
 
@@ -52,7 +119,14 @@
 
 **发信会产生真实投递。** 自建邮箱的 `email_compose` 和 `email_draft` 的 `submit` 会立即发送。需要先检查排版或收件人时，先调用 `email_draft` 的 `create`，按返回的 `revision` 编辑或提交。支持纯文本、受限 HTML、排版模板和独立签名。状态为 `unknown` 时先核对已发送记录，避免重复投递。
 
-第三方邮箱通过 DaMail 接入。只有明确授权后才会出现相应的 `external_*` 工具。第三方草稿提交后仍需在对应站点审批。
+第三方邮箱通过 [DaMail](https://github.com/gopkg-dev/damail) 接入，仅在明确授权后动态注册相应的 `external_*` 工具。第三方草稿提交后仅进入对应 DaMail 站点审批，不支持直接发信或删除邮件。
+
+| 权限 | 第三方邮箱工具 | 行为 |
+| --- | --- | --- |
+| `read` | `external_inbox_list`、`external_email_search`、`external_email_read` | 查看已授权的 `cn:*` / `global:*` 账号、搜索摘要与纯文本正文（自动遮盖验证码） |
+| `read` + `attachment` | `external_email_attachment` | 下载非内联附件，单个上限 2 MiB |
+| `manage` | `external_email_organize` | 标记已读、未读或星标，不支持删除或移动 |
+| `draft` | `external_email_draft`、`external_email_status` | 创建、修改、查询草稿及提交 DaMail 网页审批；回复/转发另需 `read`，附件另需 `attachment` |
 
 ### REST 示例
 
