@@ -2,7 +2,8 @@ import { z } from 'zod/v3'
 import type { MailContext, DraftPatch } from './mail'
 import { bodySchema, editBody, loadSignature, mailBody, type Editor } from './mail-body'
 import { modes, problem } from './prefix'
-export const origin = 'https://mails.uov.me'
+import { sites } from './sites'
+export const origin = sites.gateway
 export const endpoint = origin + '/mcp'
 export interface Env {
   AI?: Ai
@@ -14,10 +15,14 @@ export interface Env {
   DAMAIL_GLOBAL_KEY?: string
 }
 export const permissions = ['read','create','send','manage','attachment','delete'] as const
+export const prefixRuleSchema = z.string().trim().toLowerCase().min(1).max(64).regex(/^[a-z0-9_.-]+$/)
+export const groupRuleSchema = z.string().trim().min(1).max(64).regex(/^[^\x00-\x1f\x7f]+$/)
 export const policySchema = z.object({
-  permissions: z.array(z.enum(permissions)).max(6),
+  permissions: z.array(z.enum(permissions)).max(6).transform(items=>[...new Set(items)]),
   mode: z.enum(['managed','selected','all']),
-  accounts: z.array(z.number().int().positive().safe()).max(2000)
+  accounts: z.array(z.number().int().positive().safe()).max(2000).transform(items=>[...new Set(items)]),
+  groups: z.array(groupRuleSchema).max(200).optional().default([]).transform(items=>[...new Set(items)]),
+  prefixes: z.array(prefixRuleSchema).max(200).optional().default([]).transform(items=>[...new Set(items)])
 })
 export const settingsSchema = z.object({
   enabled:z.boolean(), allowDelete:z.boolean(), defaultDomain:z.string().max(253),
@@ -32,7 +37,7 @@ export type Policy = z.infer<typeof policySchema>
 export type Client = Policy & {id:string,name:string,kind:string,created:number}
 export type Settings = z.infer<typeof settingsSchema>
 export const defaults: Settings = {enabled:true,allowDelete:false,defaultDomain:'',randomLength:10,pattern:'mixed',startsWith:'',createLimit:20,sendLimit:30}
-export const admin: Client = {id:'admin',name:'管理台',kind:'admin',mode:'all',accounts:[],permissions:[...permissions],created:0}
+export const admin: Client = {id:'admin',name:'管理台',kind:'admin',mode:'all',accounts:[],groups:[],prefixes:[],permissions:[...permissions],created:0}
 export const day = 86400000
 export const today = () => Math.floor(Date.now()/day)*day
 export const random = () => crypto.randomUUID().replaceAll('-','')+crypto.randomUUID().replaceAll('-','')
@@ -42,11 +47,24 @@ export async function digest(s:string) {
 export class Problem extends Error { constructor(message:string,public status=400){super(message)} }
 export function ensure(ok:unknown,msg='参数错误',status=400):asserts ok { if(!ok) throw new Problem(msg,status) }
 type Box={id:number,managed:number,label:string,source:string|null,display:string|null,default_manual?:number}
-function describeBox(box:Box|undefined, primary:boolean) {
+export function describeBox(box:Box|undefined, primary:boolean) {
   const source=box?.source??(primary?'primary':box?.managed?'unknown':'manual')
   const sourceName=source==='admin'?'管理台手动创建':box?.display??(primary?'主账号':box?.managed?'来源未知':'原邮箱手动创建')
   const group=box?.default_manual&&!box.label?'手动创建':box?.label??(source==='manual'?'手动创建':'')
   return {source,sourceName,group,managed:!!box?.managed}
+}
+export function emailPrefix(email:string) {
+  const at=email.indexOf('@')
+  return (at>0?email.slice(0,at):email).toLowerCase()
+}
+export function matchesPolicyRules(account:{email:string,primary?:boolean},group:string,policy:Pick<Policy,'groups'|'prefixes'>) {
+  if(account.primary)return false
+  if(policy.groups.length && group && policy.groups.includes(group))return true
+  if(policy.prefixes.length){
+    const local=emailPrefix(account.email)
+    if(policy.prefixes.some(p=>local.startsWith(p)))return true
+  }
+  return false
 }
 type Draft={id:string,accountId:number,client:string,created:number,updated:number,status:string,payload:string}
 type Letter=Parameters<MailContext['draft']>[0]
@@ -111,27 +129,70 @@ export class Store {
   async boxes(){
     return new Map((await this.stmt('SELECT b.id,b.managed,b.label,o.source,o.display,o.default_manual FROM boxes b LEFT JOIN box_origins o ON o.id=b.id').all<Box>()).results.map(b=>[b.id,b]))
   }
+  async listAccounts(){
+    const [addresses,boxes]=await Promise.all([this.env.MAIL.call('accounts',{}),this.boxes()])
+    ensure(Array.isArray(addresses),'自建邮箱列表不可用',502)
+    return addresses.map((a:any)=>({...a,...describeBox(boxes.get(a.id),!!a.primary)})) as {
+      id:number,email:string,name?:string,primary:boolean,unread?:number,source:string,sourceName:string,group:string,managed:boolean
+    }[]
+  }
   async context(c:Client,settings:Settings):Promise<MailContext>{
     const boxes=await this.boxes()
-    const allowed=async(id:number)=>c.kind==='api' ? boxes.get(id)?.source===c.id : c.mode==='all'||c.accounts.includes(id)||(c.mode==='managed'&&!!boxes.get(id)?.managed)
+    type AccountInfo={id:number,email:string,primary:boolean}
+    let accountMap:Map<number,AccountInfo>|null=null
+    let accountsPromise:Promise<any>|null=null
+    const indexAccounts=(rows:unknown)=>{
+      if(!Array.isArray(rows))return new Map<number,AccountInfo>()
+      const map=new Map<number,AccountInfo>()
+      for(const row of rows){
+        if(row && typeof row==='object' && typeof (row as any).id==='number' && typeof (row as any).email==='string'){
+          map.set((row as any).id,{id:(row as any).id,email:(row as any).email,primary:!!(row as any).primary})
+        }
+      }
+      accountMap=map
+      return map
+    }
+    const ensureAccounts=async()=>{
+      if(accountMap)return accountMap
+      accountsPromise??=this.env.MAIL.call('accounts',{})
+      try{
+        return indexAccounts(await accountsPromise)
+      }finally{
+        accountsPromise=null
+      }
+    }
+    const allowed=async(id:number)=>{
+      if(c.kind==='api')return boxes.get(id)?.source===c.id
+      if(c.mode==='all')return true
+      if(c.accounts.includes(id))return true
+      if(c.mode==='managed' && !!boxes.get(id)?.managed)return true
+      if(!c.groups.length && !c.prefixes.length)return false
+      const acc=(await ensureAccounts()).get(id)
+      if(!acc)return false
+      const {group}=describeBox(boxes.get(id),acc.primary)
+      return matchesPolicyRules(acc,group,c)
+    }
     return {
       permissions:c.permissions,settings,allowed,
       call:async(action,args)=>{
         const result=await this.env.MAIL.call(action,args)
+        if(action==='accounts')indexAccounts(result)
         if(action==='delete'){
           await this.env.DB.batch([this.stmt('DELETE FROM boxes WHERE id=?',args.accountId),this.stmt('DELETE FROM mail_signatures WHERE account=?',String(args.accountId)),
             this.stmt('DELETE FROM box_origins WHERE id=?',args.accountId),this.stmt('DELETE FROM box_usage WHERE accountId=?',args.accountId)])
           boxes.delete(Number(args.accountId))
+          accountMap?.delete(Number(args.accountId))
         }
         return result
       },
-      created:async({id},label)=>{
+      created:async({id,email},label)=>{
         await this.env.DB.batch([
           this.stmt('INSERT INTO boxes VALUES(?,?,?,?)',id,+(c.kind!=='api'),label,Date.now()),
           this.stmt('INSERT OR REPLACE INTO box_origins (id,source,display) VALUES(?,?,?)',id,c.id,c.name)
         ])
         boxes.set(id,{id,managed:+(c.kind!=='api'),label,source:c.id,display:c.name})
-        if(c.kind!=='api' && c.mode==='selected'){
+        if(accountMap)accountMap.set(id,{id,email,primary:false})
+        if(c.kind!=='api' && c.mode==='selected' && !c.accounts.includes(id)){
           // Only the new address is added to the current policy.
           await this.stmt("UPDATE clients SET policy=json_insert(policy,'$.accounts[#]',?) WHERE id=? AND json_extract(policy,'$.mode')='selected'",id,c.id).run()
           c.accounts.push(id)
@@ -147,6 +208,8 @@ export class Store {
           this.stmt('INSERT INTO boxes (id,label) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label',id,label),
           this.stmt('UPDATE box_origins SET default_manual=0 WHERE id=?',id)
         ])
+        const prev=boxes.get(id)
+        boxes.set(id,prev?{...prev,label,default_manual:0}:{id,managed:0,label,source:null,display:null,default_manual:0})
         return label
       },
       quota:k=>this.quota(settings,k),

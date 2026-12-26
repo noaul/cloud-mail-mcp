@@ -1244,7 +1244,7 @@ async function submitDelete() {
               v-model="createForm.domain"
               type="text"
               class="input mono"
-              placeholder="例如 uov.me"
+              placeholder="例如 example.org"
             />
           </div>
         </div>

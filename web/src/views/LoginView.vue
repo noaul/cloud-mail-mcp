@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const gatewayHost = location.host
 import { computed, ref } from 'vue'
 import {
   ArrowRight,
@@ -76,14 +77,14 @@ async function handleTokenLogin() {
         <BrandMark :size="40" />
         <div class="login-head-text">
           <h1 class="login-title">Mail Hub MCP</h1>
-          <p class="login-domain mono">mails.uov.me</p>
+          <p class="login-domain mono">{{ gatewayHost }}</p>
         </div>
       </div>
 
       <div class="callout callout-info">
         <ShieldCheck :size="17" class="callout-icon" />
         <div>
-          复用已登录的 <strong class="mono">mail.uov.me</strong> 主账号会话完成验证，无需输入密码。
+          使用已登录的主邮箱账号完成验证，无需输入密码。
         </div>
       </div>
 

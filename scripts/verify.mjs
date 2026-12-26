@@ -3,14 +3,14 @@ import { readFileSync } from 'node:fs'
 import { strict as assert } from 'node:assert'
 import { createHash } from 'node:crypto'
 import { verifyRest } from './verify-rest.mjs'
-const base='https://mails.uov.me'
+const base='https://mails.example.org'
 const mf=new Miniflare(convertV4MiniflareOptions({workers:[
   {name:'gateway',modules:true,scriptPath:'dist/worker.mjs',compatibilityDate:'2026-12-01',compatibilityFlags:['nodejs_compat','global_fetch_strictly_public'],d1Databases:['DB'],kvNamespaces:['OAUTH_KV'],serviceBindings:{MAIL:{name:'mail',entrypoint:'Bridge'}},
     bindings:{DAMAIL_CN_KEY:'test-cn',DAMAIL_GLOBAL_KEY:'test-global'},
     outboundService:async req=>{
       const url=new URL(req.url)
-      const cn=url.hostname==='damail.uov.me'
-      assert(cn||url.hostname==='dmails.uov.me')
+      const cn=url.hostname==='damail.example.org'
+      assert(cn||url.hostname==='dmails.example.org')
       assert.equal(req.headers.get('Authorization'),cn?'Bearer test-cn':'Bearer test-global')
       if(url.pathname==='/api/v1/accounts')return Response.json([{id:1,email:'box@example.org'}])
       assert.equal(url.pathname,'/api/v1/messages')
@@ -77,7 +77,7 @@ try{
   const start=await call('/admin/login?return=%2F%23%2Fapi')
   const state=new URL(start.headers.get('location')).searchParams.get('state')
   cookie=start.headers.get('set-cookie').split(';')[0]
-  const exchange=()=>call('/admin/callback','ticket='+state,{Origin:'https://mail.uov.me','Content-Type':'application/x-www-form-urlencoded'})
+  const exchange=()=>call('/admin/callback','ticket='+state,{Origin:'https://mail.example.org','Content-Type':'application/x-www-form-urlencoded'})
   const auth=await exchange()
   assert.equal(auth.status,303)
   assert.equal(auth.headers.get('location'),'/#/api')
@@ -233,15 +233,25 @@ try{
   const consent=await call('/oauth/authorize?'+query)
   const page=await consent.text()
   assert.equal(consent.status,200,page.slice(0,200))
+  assert.match(page,/name="mode" value="selected"/)
+  assert.match(page,/name="group" value="work"/)
+  assert.match(page,/name="prefix" value="xy"/)
+  assert.match(page,/name="extAccount" value="cn:1"/)
   cookie+='; '+consent.headers.get('set-cookie').split(';')[0]
   const handle=page.match(/name="handle" value="([^"]+)"/)[1]
   const form={'Content-Type':'application/x-www-form-urlencoded'}
-  const grant=await call('/oauth/authorize',new URLSearchParams({handle,decision:'approve',grant:'read'}).toString(),form)
+  const consentParams=new URLSearchParams({handle,decision:'approve',grant:'read',mode:'selected',group:'work',customPrefixes:'other',extAccount:'cn:1',extGrant:'read'})
+  const grant=await call('/oauth/authorize',consentParams.toString(),form)
   assert.equal(grant.status,303,await grant.text())
   const code=new URL(grant.headers.get('location')).searchParams.get('code')
   cookie=''
   const data=await json('/oauth/token',new URLSearchParams({grant_type:'authorization_code',code,client_id,redirect_uri,code_verifier:verifier,resource:base+'/mcp'}).toString(),form)
   assert.ok(data.access_token && metadata.authorization_endpoint)
-  assert.equal((await mcp(data.access_token,'tools/list')).result.tools.length,11)
-  console.log('PASS OAuth discovery, DCR, consent, PKCE exchange, MCP authentication')
+  const oauthTools=(await mcp(data.access_token,'tools/list')).result.tools
+  assert.ok(oauthTools.length>11,'Expected scoped external tools from OAuth consent')
+  const oauthInboxes=JSON.parse((await mcp(data.access_token,'tools/call',{name:'inbox_list',arguments:{}})).result.content[0].text)
+  assert.deepEqual(oauthInboxes.map(a=>a.id).sort(),[3,4])
+  const oauthExt=JSON.parse((await mcp(data.access_token,'tools/call',{name:'external_inbox_list',arguments:{}})).result.content[0].text)
+  assert.deepEqual(oauthExt.accounts.map(a=>a.id),['cn:1'])
+  console.log('PASS OAuth discovery, DCR, consent with mailbox/group/prefix/external selection, PKCE exchange, MCP authentication')
 }finally{await mf.dispose()}

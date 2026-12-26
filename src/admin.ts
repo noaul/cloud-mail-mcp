@@ -6,7 +6,8 @@ import { keyAdmin, listKeys } from './keys'
 import { listExternalAccounts } from './damail'
 import { externalGrant, externalList } from './external-grants'
 
-const mailOrigin='https://mail.uov.me'
+import { sites } from './sites'
+const mailOrigin=sites.mail
 export function redirect(location:string,cookie?:string) {
   const headers=new Headers({location})
   if(cookie)headers.set('Set-Cookie',cookie)
@@ -85,8 +86,9 @@ export async function api(req:Request,db:Store){
   const s=await db.settings()
   const good=(fields={})=>Response.json({ok:true,...fields})
   const id=()=>z.string().uuid().parse(body.id)
-  const policy=()=>{const p=policySchema.parse(body)
-
+  const policy=()=>{
+    const p=policySchema.parse(body)
+    if(p.mode==='all' || !p.permissions.length)return {...p,accounts:[],groups:[],prefixes:[]}
     return p
   }
   let ok=false, result:Response

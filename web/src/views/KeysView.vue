@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const apiBase = location.origin + '/api/v1'
 import { ref } from 'vue'
 import { BookOpen, Copy, KeyRound, Plus } from 'lucide-vue-next'
 import { ApiError, requestJson } from '../api'
@@ -46,7 +47,7 @@ async function copy(){
   <div class="keys">
     <div class="toolbar">
       <div><h2 class="card-title">REST API 密钥</h2>
-        <p class="field-hint mono">https://mails.uov.me/api/v1</p></div>
+        <p class="field-hint mono">{{ apiBase }}</p></div>
       <div class="line">
         <a class="btn" href="/docs" target="_blank" rel="noopener"><BookOpen :size="15"/>接口文档</a>
         <button class="btn btn-primary" @click="open()"><Plus :size="16"/>新建密钥</button>

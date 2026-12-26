@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod/v3";
 import { formatFields, loadSignature, mailBody, type BodyInput } from "./mail-body";
+import { sites } from "./sites";
 import { recognize } from "./codes";
 import { digest, type Client, type Env } from "./store";
 
@@ -20,8 +21,8 @@ type InstanceId = "cn" | "global";
 type ExternalPermission = "read" | "attachment" | "manage" | "draft";
 
 const INSTANCES: Record<InstanceId, string> = {
-  cn: "https://damail.uov.me",
-  global: "https://dmails.uov.me",
+  cn: sites.cn,
+  global: sites.global,
 };
 const INSTANCE_IDS: readonly InstanceId[] = ["cn", "global"];
 const EXTERNAL_PERMISSIONS: readonly ExternalPermission[] = ["read", "attachment", "manage", "draft"];

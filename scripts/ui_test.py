@@ -4,7 +4,7 @@ from playwright.sync_api import sync_playwright
 import os, re, time
 root=Path(__file__).resolve().parent.parent
 dist=root/"web"/"dist"
-state={"endpoint":"https://mails.uov.me/mcp","settings":{"enabled":True,"allowDelete":False,"defaultDomain":"example.org","createLimit":20,"sendLimit":30,"randomLength":10},"domains":["example.net","example.org"],"accounts":[{"id":1,"name":"主账号","email":"root@example.org","primary":True,"managed":False,"unread":1,"group":""},{"id":2,"name":"测试","email":"example@example.org","primary":False,"managed":True,"unread":5,"group":"归档"}],"clients":[],"drafts":[],"logs":[],"stats":{"calls":0,"created":1,"sent":0}}
+state={"endpoint":"https://mails.example.org/mcp","settings":{"enabled":True,"allowDelete":False,"defaultDomain":"example.org","createLimit":20,"sendLimit":30,"randomLength":10},"domains":["example.net","example.org"],"accounts":[{"id":1,"name":"主账号","email":"root@example.org","primary":True,"managed":False,"unread":1,"group":""},{"id":2,"name":"测试","email":"example@example.org","primary":False,"managed":True,"unread":5,"group":"归档"}],"clients":[],"drafts":[],"logs":[],"stats":{"calls":0,"created":1,"sent":0}}
 state['clients']=[dict(id='desktop',name='Codex',kind='token',permissions=['read'],mode='all',accounts=[],created=int(time.time()*1000)-300000)]
 state["accounts"][0].update(source="primary",sourceName="主账号",callers=[])
 state["accounts"][1].update(source="desktop",sourceName="Codex",callers=[{"id":"phone","name":"手机"}])
@@ -58,12 +58,12 @@ with sync_playwright() as p:
                 route.fulfill(json={"ok":True})
             elif '/assets/' in url:
                 route.fulfill(path=dist/'assets'/url.split('/')[-1])
-            elif url in ('https://mails.uov.me/','https://mails.uov.me/docs'):
+            elif url in ('https://mails.example.org/','https://mails.example.org/docs'):
                 route.fulfill(path=dist/'index.html')
             else: route.abort()
         page.route("**/*",intercept)
         page.emulate_media(color_scheme=os.environ.get("MCP_SCREEN_THEME","light"))
-        page.goto("https://mails.uov.me/")
+        page.goto("https://mails.example.org/")
         page.locator('.dashboard').wait_for(timeout=5000)
         for group_title in ("邮箱管理","授权与接入","系统"):
             assert group_title in page.locator(".sidebar-nav").text_content()
@@ -78,6 +78,20 @@ with sync_playwright() as p:
             page.wait_for_timeout(160)
             assert page.evaluate("document.documentElement.scrollWidth")<=width, (width,tab)
             if tab=='clients':
+                page.get_by_role('button',name='编辑权限',exact=True).click()
+                page.locator('input[name="client-access-mode"][value="selected"]').check()
+                page.locator('.rule-chip').filter(has_text='归档').click()
+                page.get_by_placeholder('输入自定义开头前缀',exact=False).fill('MAN, root')
+                save=page.get_by_role('button',name='保存授权',exact=True)
+                before=len(posts)
+                save.click()
+                page.get_by_text('还有未添加的分组或前缀',exact=False).wait_for()
+                assert len(posts)==before
+                page.get_by_role('button',name='添加前缀',exact=True).click()
+                assert '2 / 3' in page.locator('.scope-summary').inner_text()
+                save.click()
+                save.wait_for(state='hidden')
+                assert len(posts)==before+1 and posts[-1]['groups']==['归档'] and posts[-1]['prefixes']==['man','root']
                 page.get_by_role('button',name='第三方授权',exact=True).click()
                 page.locator('label').filter(has_text='cn@example.org').last.click()
                 page.locator('label').filter(has_text='读取邮件').last.click()
@@ -227,7 +241,7 @@ with sync_playwright() as p:
                 assert posts[-1]==dict(id="demo",action="send",revision=42)
             if os.environ.get("MCP_TEST_SCREEN") and tab=="dashboard":
                 page.screenshot(path=str(Path(os.environ['MCP_TEST_SCREEN'])/('console-'+str(width)+'.png')))
-        page.goto("https://mails.uov.me/docs")
+        page.goto("https://mails.example.org/docs")
         page.get_by_text("REST API 使用指南").wait_for()
         page.get_by_role("button",name="Python").click()
         assert "import os, requests" in page.locator("body").inner_text()
@@ -253,10 +267,10 @@ with sync_playwright() as p:
                 route.fulfill(body='done')
             else: route.abort()
         page.route('**/*',handoff)
-        page.goto("https://mail.uov.me/mcp-connect?state="+'a'*64)
+        page.goto("https://mail.example.org/mcp-connect?state="+'a'*64)
         page.evaluate("localStorage.setItem('token','local-test')")
         page.locator('#approve').click()
         page.wait_for_timeout(250)
-        assert origins==['https://mail.uov.me']*2,origins
+        assert origins==['https://mail.example.org']*2,origins
         print('PASS login handoff')
     browser.close()

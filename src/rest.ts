@@ -39,7 +39,7 @@ export async function rest(req:Request,db:Store) {
   const key=await authenticate(req,db)
   const settings=await db.settings()
   ensure(settings.enabled,'服务已关闭',403)
-  const ctx=await db.context({...key,kind:'api',mode:'selected',accounts:[],
+  const ctx=await db.context({...key,kind:'api',mode:'selected',accounts:[],groups:[],prefixes:[],
     permissions:key.permissions.filter(p=>p!=='code')},settings)
   const sharedQuota=ctx.quota
   ctx.quota=async kind=>{

@@ -36,7 +36,7 @@ const toast = useToast()
 const copiedEndpoint = ref(false)
 
 const endpointUrl = computed(
-  () => props.state.endpoint || 'https://mails.uov.me/mcp'
+  () => props.state.endpoint || location.origin + '/mcp'
 )
 
 const unsentDrafts = computed(() =>

@@ -211,20 +211,20 @@ test("listExternalAccounts handles unconfigured, single-instance, offline isolat
   await withMockFetch((url, init) => {
     const headers = new Headers(init.headers);
     calls.push({ url: url.toString(), auth: headers.get("authorization"), redirect: init.redirect });
-    if (url.origin === "https://damail.uov.me" && url.pathname === "/api/v1/accounts") {
+    if (url.origin === "https://damail.example.org" && url.pathname === "/api/v1/accounts") {
       return Response.json([
         {
           id: 1,
-          email: "cn1@qq.com",
+          email: "cn1@example.org",
           name: "QQ主箱",
           inboxUnread: 5,
           lastError: "secret-internal-error",
-          aliases: [{ email: "alias@qq.com" }],
+          aliases: [{ email: "alias@example.org" }],
           provider: "qq",
         },
       ]);
     }
-    if (url.origin === "https://dmails.uov.me" && url.pathname === "/api/v1/accounts") {
+    if (url.origin === "https://dmails.example.org" && url.pathname === "/api/v1/accounts") {
       throw new TypeError("fetch failed");
     }
     return new Response("not found", { status: 404 });
@@ -236,20 +236,20 @@ test("listExternalAccounts handles unconfigured, single-instance, offline isolat
     // Only CN configured -> does not touch global, returns minimized fields only.
     const cnOnly = await listExternalAccounts(makeEnv(db, { DAMAIL_CN_KEY: "dm_cn_secret_key" }));
     assert.deepEqual(cnOnly, {
-      accounts: [{ id: "cn:1", email: "cn1@qq.com", name: "QQ主箱", unread: 5 }],
+      accounts: [{ id: "cn:1", email: "cn1@example.org", name: "QQ主箱", unread: 5 }],
       errors: [],
     });
     assert.equal(calls.length, 1);
     assert.equal(calls[0]!.auth, "Bearer dm_cn_secret_key");
     assert.equal(calls[0]!.redirect, "manual");
-    assert.doesNotMatch(JSON.stringify(cnOnly), /secret-internal-error|alias@qq\.com|provider/);
+    assert.doesNotMatch(JSON.stringify(cnOnly), /secret-internal-error|alias@example\.org|provider/);
 
     // Both configured, global offline -> cn still succeeds, global error reported without leaking keys.
     const partial = await listExternalAccounts(makeEnv(db, {
       DAMAIL_CN_KEY: "dm_cn_secret_key",
       DAMAIL_GLOBAL_KEY: "dm_global_secret_key",
     }));
-    assert.deepEqual(partial.accounts, [{ id: "cn:1", email: "cn1@qq.com", name: "QQ主箱", unread: 5 }]);
+    assert.deepEqual(partial.accounts, [{ id: "cn:1", email: "cn1@example.org", name: "QQ主箱", unread: 5 }]);
     assert.equal(partial.errors.length, 1);
     assert.match(partial.errors[0]!, /global/);
     assert.doesNotMatch(partial.errors[0]!, /dm_global_secret_key/);
@@ -257,8 +257,8 @@ test("listExternalAccounts handles unconfigured, single-instance, offline isolat
 
   // Redirect response on global must be rejected without following Location.
   await withMockFetch((url) => {
-    if (url.origin === "https://damail.uov.me") {
-      return Response.json([{ id: 2, email: "ok@163.com", name: "163", inboxUnread: 1 }]);
+    if (url.origin === "https://damail.example.org") {
+      return Response.json([{ id: 2, email: "ok@example.net", name: "163", inboxUnread: 1 }]);
     }
     return new Response(null, { status: 302, headers: { Location: "https://evil.example/steal" } });
   }, async () => {
@@ -266,7 +266,7 @@ test("listExternalAccounts handles unconfigured, single-instance, offline isolat
       DAMAIL_CN_KEY: "dm_cn_key",
       DAMAIL_GLOBAL_KEY: "dm_global_key",
     }));
-    assert.deepEqual(res.accounts, [{ id: "cn:2", email: "ok@163.com", name: "163", unread: 1 }]);
+    assert.deepEqual(res.accounts, [{ id: "cn:2", email: "ok@example.net", name: "163", unread: 1 }]);
     assert.equal(res.errors.length, 1);
     assert.match(res.errors[0]!, /重定向/);
   });
@@ -341,13 +341,13 @@ test("inbox list, search, read, and attachment enforce account ownership, mask O
 
   await withMockFetch((url) => {
     requests.push(`${url.origin}${url.pathname}${url.search}`);
-    if (url.origin === "https://damail.uov.me" && url.pathname === "/api/v1/accounts") {
+    if (url.origin === "https://damail.example.org" && url.pathname === "/api/v1/accounts") {
       return Response.json([
-        { id: 1, email: "mine@qq.com", name: "Mine", inboxUnread: 2, lastError: "private-err" },
-        { id: 2, email: "other@qq.com", name: "Other", inboxUnread: 99 },
+        { id: 1, email: "mine@example.org", name: "Mine", inboxUnread: 2, lastError: "private-err" },
+        { id: 2, email: "other@example.org", name: "Other", inboxUnread: 99 },
       ]);
     }
-    if (url.origin === "https://damail.uov.me" && url.pathname === "/api/v1/messages") {
+    if (url.origin === "https://damail.example.org" && url.pathname === "/api/v1/messages") {
       return Response.json({
         items: [
           {
@@ -356,7 +356,7 @@ test("inbox list, search, read, and attachment enforce account ownership, mask O
             subject: "登录验证码 123456",
             fromName: "Auth",
             fromAddress: "no-reply@example.com",
-            to: [{ address: "mine@qq.com" }],
+            to: [{ address: "mine@example.org" }],
             date: "2026-12-24T01:00:00.000Z",
             snippet: "Your code is A4B7DE and 876543",
             seen: false,
@@ -371,7 +371,7 @@ test("inbox list, search, read, and attachment enforce account ownership, mask O
             accountId: 2,
             subject: "Secret from account 2",
             fromAddress: "boss@example.com",
-            to: [{ address: "other@qq.com" }],
+            to: [{ address: "other@example.org" }],
             date: "2026-12-24T01:00:00.000Z",
             snippet: "leaked",
             seen: true,
@@ -382,13 +382,13 @@ test("inbox list, search, read, and attachment enforce account ownership, mask O
         nextCursor: "abc_123",
       });
     }
-    if (url.origin === "https://damail.uov.me" && url.pathname === "/api/v1/messages/101") {
+    if (url.origin === "https://damail.example.org" && url.pathname === "/api/v1/messages/101") {
       return Response.json({
         id: 101,
         accountId: 1,
         subject: "登录验证码 123456",
         from: { name: "Auth", address: "no-reply@example.com" },
-        to: [{ address: "mine@qq.com" }],
+        to: [{ address: "mine@example.org" }],
         cc: [],
         date: "2026-12-24T01:00:00.000Z",
         seen: false,
@@ -404,14 +404,14 @@ test("inbox list, search, read, and attachment enforce account ownership, mask O
         ],
       });
     }
-    if (url.origin === "https://damail.uov.me" && url.pathname === "/api/v1/messages/202") {
+    if (url.origin === "https://damail.example.org" && url.pathname === "/api/v1/messages/202") {
       // Belongs to account 2 (not cn:1)!
       return Response.json({
         id: 202,
         accountId: 2,
         subject: "Foreign account message",
         from: { address: "x@example.com" },
-        to: [{ address: "other@qq.com" }],
+        to: [{ address: "other@example.org" }],
         date: "2026-12-24T01:00:00.000Z",
         seen: true,
         flagged: false,
@@ -419,7 +419,7 @@ test("inbox list, search, read, and attachment enforce account ownership, mask O
         attachments: [{ index: 0, filename: "secret.txt", contentType: "text/plain", size: 6, inline: false }],
       });
     }
-    if (url.origin === "https://damail.uov.me" && url.pathname === "/api/v1/messages/101/attachments/1") {
+    if (url.origin === "https://damail.example.org" && url.pathname === "/api/v1/messages/101/attachments/1") {
       return new Response("hello", {
         status: 200,
         headers: {
@@ -435,10 +435,10 @@ test("inbox list, search, read, and attachment enforce account ownership, mask O
       const inboxRes = parseToolResult(await mcp.callTool({ name: "external_inbox_list", arguments: {} }));
       assert.equal(inboxRes.isError, false);
       assert.deepEqual(inboxRes.json, {
-        accounts: [{ id: "cn:1", email: "mine@qq.com", name: "Mine", unread: 2 }],
+        accounts: [{ id: "cn:1", email: "mine@example.org", name: "Mine", unread: 2 }],
         errors: [],
       });
-      assert.ok(requests.every(r => r.startsWith("https://damail.uov.me/")));
+      assert.ok(requests.every(r => r.startsWith("https://damail.example.org/")));
 
       // 2. Search rejects unauthorized account, filters leaked foreign account, masks codes, omits raw fields.
       const badSearch = parseToolResult(await mcp.callTool({
@@ -581,7 +581,7 @@ test("drafts support create/reply/forward, client isolation, dedupe, attachment 
     assert.notEqual(method, "DELETE", "DELETE must never be called");
     assert.ok(!url.pathname.endsWith("/send"), "/send must never be called");
 
-    if (url.origin === "https://damail.uov.me" && url.pathname === "/api/v1/messages/301") {
+    if (url.origin === "https://damail.example.org" && url.pathname === "/api/v1/messages/301") {
       return Response.json({
         id: 301,
         accountId: 1,
@@ -590,7 +590,7 @@ test("drafts support create/reply/forward, client isolation, dedupe, attachment 
         attachments: [],
       });
     }
-    if (url.origin === "https://damail.uov.me" && url.pathname === "/api/v1/messages/302") {
+    if (url.origin === "https://damail.example.org" && url.pathname === "/api/v1/messages/302") {
       return Response.json({
         id: 302,
         accountId: 1,
@@ -599,7 +599,7 @@ test("drafts support create/reply/forward, client isolation, dedupe, attachment 
         attachments: [{ index: 0, filename: "doc.pdf", contentType: "application/pdf", size: 100, inline: false }],
       });
     }
-    if (url.origin === "https://damail.uov.me" && url.pathname === "/api/v1/messages/303") {
+    if (url.origin === "https://damail.example.org" && url.pathname === "/api/v1/messages/303") {
       return Response.json({
         id: 303,
         accountId: 2,
@@ -608,10 +608,10 @@ test("drafts support create/reply/forward, client isolation, dedupe, attachment 
         attachments: [],
       });
     }
-    if (url.origin === "https://damail.uov.me" && url.pathname === "/api/v1/drafts" && method === "GET") {
+    if (url.origin === "https://damail.example.org" && url.pathname === "/api/v1/drafts" && method === "GET") {
       return Response.json([...remoteDrafts.values()]);
     }
-    if (url.origin === "https://damail.uov.me" && url.pathname === "/api/v1/drafts" && method === "POST") {
+    if (url.origin === "https://damail.example.org" && url.pathname === "/api/v1/drafts" && method === "POST") {
       const reqBody = JSON.parse(String(init.body)) as Record<string, unknown>;
       const id = nextRemoteId++;
       const rec: Record<string, unknown> = {
@@ -636,7 +636,7 @@ test("drafts support create/reply/forward, client isolation, dedupe, attachment 
       return Response.json(rec, { status: 201 });
     }
     const attMatch = /^\/api\/v1\/drafts\/(\d+)\/attachments$/.exec(url.pathname);
-    if (url.origin === "https://damail.uov.me" && attMatch && method === "POST") {
+    if (url.origin === "https://damail.example.org" && attMatch && method === "POST") {
       const rid = Number(attMatch[1]);
       const rec = remoteDrafts.get(rid)!;
       assert.ok(init.body instanceof FormData);
@@ -647,7 +647,7 @@ test("drafts support create/reply/forward, client isolation, dedupe, attachment 
       return Response.json(rec);
     }
     const submitMatch = /^\/api\/v1\/drafts\/(\d+)\/submit$/.exec(url.pathname);
-    if (url.origin === "https://damail.uov.me" && submitMatch && method === "POST") {
+    if (url.origin === "https://damail.example.org" && submitMatch && method === "POST") {
       const rid = Number(submitMatch[1]);
       const rec = remoteDrafts.get(rid)!;
       const reqBody = JSON.parse(String(init.body)) as { note?: string };
@@ -656,7 +656,7 @@ test("drafts support create/reply/forward, client isolation, dedupe, attachment 
       return Response.json(rec);
     }
     const getMatch = /^\/api\/v1\/drafts\/(\d+)$/.exec(url.pathname);
-    if (url.origin === "https://damail.uov.me" && getMatch && method === "GET") {
+    if (url.origin === "https://damail.example.org" && getMatch && method === "GET") {
       const rec = remoteDrafts.get(Number(getMatch[1]));
       return rec ? Response.json(rec) : Response.json({ error: "not found" }, { status: 404 });
     }
@@ -925,7 +925,7 @@ test("regional formatted drafts update in place without sending or leaking conte
   const remote={id:42,accountId:9,status:"draft",revision:1};
   let writes=0;
   await withMockFetch((url,init)=>{
-    assert.equal(url.origin,"https://dmails.uov.me");
+    assert.equal(url.origin,"https://dmails.example.org");
     if(init.method==="GET")return Response.json(remote);
     const payload=JSON.parse(String(init.body));
     assert.equal(payload.bodyFormat,"html");

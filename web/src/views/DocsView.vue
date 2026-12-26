@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const apiBase = location.origin + '/api/v1'
 import {ref} from 'vue'
 import BrandMark from '../components/BrandMark.vue'
 import {useTheme} from '../composables/useTheme'
@@ -16,13 +17,13 @@ const routes=[
   ['DELETE','/inboxes/{id}','删除邮箱','JSON 传 confirmEmail 完整地址。需要全局删除开关和密钥删除权限，仅软删除。']
 ]
 const snippets:Record<string,string>={
-  curl:`base=https://mails.uov.me/api/v1
+  curl:`base=${apiBase}
 curl -fsS "$base/domains" -H "Authorization: Bearer $MAIL_API_KEY"
 curl -fsS "$base/inboxes" -H "Authorization: Bearer $MAIL_API_KEY" \\
   -H 'Content-Type: application/json' \\
   -d '{"pattern":"mixed","startsWith":"au","length":8}'`,
   Python:`import os, requests
-api = "https://mails.uov.me/api/v1"
+api = "${apiBase}"
 headers = {"Authorization": "Bearer " + os.environ["MAIL_API_KEY"]}
 r = requests.post(api + "/inboxes", headers=headers, json={}, timeout=15)
 r.raise_for_status()
@@ -34,7 +35,7 @@ r.raise_for_status()
 result = r.json()
 print(result["status"])`,
   JavaScript:`// Node.js
-const api = 'https://mails.uov.me/api/v1'
+const api = '${apiBase}'
 const headers = {
   Authorization: 'Bearer ' + process.env.MAIL_API_KEY,
   'Content-Type': 'application/json'
@@ -56,7 +57,7 @@ const lang=ref('curl')
   <header><BrandMark :size="28"/><strong>Mail Hub MCP</strong><a class="btn btn-sm" href="/#/api">管理密钥</a></header>
   <h1>REST API 使用指南</h1>
   <p>在管理台为每个应用单独签发密钥，存入环境变量 <code>MAIL_API_KEY</code>。只可访问该密钥创建的邮箱。请在服务端或本机脚本中调用，避免在网页源码中存放密钥。</p>
-  <pre>https://mails.uov.me/api/v1
+  <pre>{{ apiBase }}
 Authorization: Bearer $MAIL_API_KEY
 Content-Type: application/json</pre>
   <h2>快速开始</h2>

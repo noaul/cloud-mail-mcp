@@ -3,8 +3,8 @@ import { randomBytes, randomUUID, createHash } from 'node:crypto'
 import { setTimeout as pause } from 'node:timers/promises'
 
 // Short-lived read-only probes. Never print mailbox data or change messages.
-export async function smoke(query){
-  const endpoint='https://mails.uov.me/mcp'
+export async function smoke(query,sites){
+  const endpoint=sites.gateway+'/mcp'
   const id=randomUUID(),key='cm_'+randomBytes(32).toString('hex')
   const hash=createHash('sha256').update(key).digest('hex')
   const request=async(method,params={})=>fetch(endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
@@ -27,7 +27,7 @@ export async function smoke(query){
   try{
     let ready=false
     for(let i=0;i<6;i++){
-      const r=await fetch('https://mails.uov.me/health',{signal:AbortSignal.timeout(8000)}).catch(()=>null)
+      const r=await fetch(sites.gateway+'/health',{signal:AbortSignal.timeout(8000)}).catch(()=>null)
       if(r?.ok){ready=true;break}
       await pause(3000)
     }
@@ -35,7 +35,7 @@ export async function smoke(query){
     const initialize=()=>call('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'release-check',version:'1'}})
     for(let i=0;i<8;i++){
       const info=(await initialize()).serverInfo
-      if(info.name==='mail-hub' && info.title==='Mail Hub MCP' && info.version==='1.3.0')break
+      if(info.name==='mail-hub' && info.title==='Mail Hub MCP' && info.version==='1.4.0')break
       assert(i<7,'Mail Hub MCP version not ready')
       await pause(2500)
     }
@@ -59,14 +59,14 @@ export async function smoke(query){
     assert((await invoke('domain_list')).length>0,'No service domains')
     assert((await invoke('inbox_list')).length===0,'Address isolation failure')
     console.log('PASS live initialization, 11 tools, Mail Hub binding, zero-mailbox policy')
-    await restSmoke(query,key)
+    await restSmoke(query,key,sites.gateway)
     // The short-lived probe can enumerate the explicitly scoped connectors.
     // Never write addresses, account names, message data, or errors from upstream to CI.
     const accounts=[]
-    for(const [region,host] of [['cn','damail.uov.me'],['global','dmails.uov.me']]){
+    for(const region of ['cn','global']){
       const secret=process.env['DAMAIL_'+region.toUpperCase()+'_KEY']
       if(!secret)continue
-      const response=await fetch('https://'+host+'/api/v1/accounts',{
+      const response=await fetch(sites[region]+'/api/v1/accounts',{
         redirect:'error',headers:{Authorization:'Bearer '+secret},signal:AbortSignal.timeout(20000)})
       assert(response.ok,'DaMail account preflight failed: '+region)
       const list=await response.json()
@@ -108,7 +108,7 @@ export async function smoke(query){
 }
 
 // Temporary scope-free mailbox list. Never attempt a create, send or delete on production.
-async function restSmoke(query,mcpKey){
+async function restSmoke(query,mcpKey,gateway){
   const id='api:'+randomUUID(),key='cma_'+randomBytes(32).toString('hex')
   const hash=createHash('sha256').update(key).digest('hex')
   const policy=JSON.stringify({permissions:['read'],perMinute:30,createLimit:0,ai:false})
@@ -116,7 +116,7 @@ async function restSmoke(query,mcpKey){
   // The old admin router replies 405 to REST GETs. Never retry writes or auth failures.
   const get=async(path,secret=key)=>{
     for(let i=0;;i++){
-      const response=await fetch('https://mails.uov.me/api/v1/'+path,{
+      const response=await fetch(gateway+'/api/v1/'+path,{
         headers:{Authorization:'Bearer '+secret},signal:AbortSignal.timeout(10000),redirect:'error'})
       if(response.status!==405||i===7)return response
       await response.body?.cancel()
@@ -126,7 +126,7 @@ async function restSmoke(query,mcpKey){
   await query('INSERT INTO api_keys VALUES(?,?,?,?,1,?)',[id,'REST 发布验证',hash,policy,Date.now()])
   try{
     for(let i=0;i<8;i++){
-      const docs=await fetch('https://mails.uov.me/docs',{signal:AbortSignal.timeout(10000)})
+      const docs=await fetch(gateway+'/docs',{signal:AbortSignal.timeout(10000)})
       if(docs.ok && (await docs.text()).includes('/assets/'))break
       assert(i<7,'New public docs not ready')
       await pause(3000)

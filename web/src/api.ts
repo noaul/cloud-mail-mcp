@@ -102,6 +102,8 @@ export interface CreateClientPayload {
   permissions: string[]
   mode: AccessMode
   accounts: number[]
+  groups?: string[]
+  prefixes?: string[]
 }
 
 export interface CreateClientResult {
@@ -124,6 +126,8 @@ export interface UpdateClientPayload {
   permissions: string[]
   mode: AccessMode
   accounts: number[]
+  groups?: string[]
+  prefixes?: string[]
 }
 
 export function postUpdateClient(

@@ -43,12 +43,14 @@ const emit = defineEmits<{
 
 const toast = useToast()
 
+import { serviceSites } from '../../../src/sites'
+const portals = serviceSites(location.hostname.split('.').slice(1).join('.'))
 const PORTALS = [
   {
     key: 'cn',
     region: '国内',
     name: '国内邮箱后台',
-    url: 'https://damail.uov.me',
+    url: portals.cn,
     desc: '接入 QQ / Foxmail / 163，审批待发草稿',
     badgeClass: 'badge-info'
   },
@@ -56,7 +58,7 @@ const PORTALS = [
     key: 'global',
     region: '国外',
     name: '国外邮箱后台',
-    url: 'https://dmails.uov.me',
+    url: portals.global,
     desc: '接入 Gmail / Outlook，审批待发草稿',
     badgeClass: 'badge-accent'
   }

@@ -221,7 +221,7 @@ async function handleSave() {
               v-model="form.defaultDomain"
               type="text"
               class="input mono"
-              placeholder="例如 uov.me"
+              placeholder="例如 example.org"
             />
             <span class="field-hint">
               客户端未指定域名时默认使用的收件域名。

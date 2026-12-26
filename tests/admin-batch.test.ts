@@ -7,7 +7,7 @@ import { digest, type Env, origin, Problem, Store } from '../src/store'
 
 async function setupAdminEnv() {
   const accounts: { id: number; email: string; name: string; primary: boolean; unread: number }[] = [
-    { id: 1, email: 'root@uov.me', name: '主账号', primary: true, unread: 0 },
+    { id: 1, email: 'root@example.org', name: '主账号', primary: true, unread: 0 },
   ]
   let nextId = 10
   const calls: string[] = []
@@ -37,7 +37,7 @@ async function setupAdminEnv() {
     MAIL: {
       async call(action, args) {
         calls.push(action)
-        if (action === 'domains') return ['uov.me', 'uuh.me']
+        if (action === 'domains') return ['example.org', 'example.net']
         if (action === 'accounts') return [...accounts]
         if (action === 'create') {
           const email = String(args.email)
@@ -94,9 +94,9 @@ test('inboxes/batch creates same-prefix mailboxes across domains and reports par
   try {
     const res1 = await post('inboxes/batch', {
       items: [
-        { prefix: 'team', domain: 'uov.me' },
-        { prefix: 'team', domain: 'uuh.me' },
-        { prefix: 'team01', domain: 'uov.me' },
+        { prefix: 'team', domain: 'example.org' },
+        { prefix: 'team', domain: 'example.net' },
+        { prefix: 'team01', domain: 'example.org' },
       ],
       name: '项目组',
       group: '科研',
@@ -107,26 +107,26 @@ test('inboxes/batch creates same-prefix mailboxes across domains and reports par
     assert.equal(res1.data.failed.length, 0)
     assert.deepEqual(
       res1.data.created.map((c: any) => c.email),
-      ['team@uov.me', 'team@uuh.me', 'team01@uov.me'],
+      ['team@example.org', 'team@example.net', 'team01@example.org'],
     )
     // Memoized domains RPC: called only once for the entire batch
     assert.equal(calls.filter((c) => c === 'domains').length, 1)
 
-    // Partial conflict: team@uov.me exists, team02@uov.me is new
+    // Partial conflict: team@example.org exists, team02@example.org is new
     const res2 = await post('inboxes/batch', {
       items: [
-        { prefix: 'team', domain: 'uov.me' },
-        { prefix: 'team02', domain: 'uov.me' },
+        { prefix: 'team', domain: 'example.org' },
+        { prefix: 'team02', domain: 'example.org' },
       ],
       group: '科研',
     })
     assert.equal(res2.data.created.length, 1)
-    assert.equal(res2.data.created[0].email, 'team02@uov.me')
+    assert.equal(res2.data.created[0].email, 'team02@example.org')
     assert.equal(res2.data.failed.length, 1)
     assert.equal(res2.data.failed[0].prefix, 'team')
 
     const state = await db.state(await db.settings())
-    const createdAcc = state.accounts.find((a: any) => a.email === 'team@uov.me')
+    const createdAcc = state.accounts.find((a: any) => a.email === 'team@example.org')
     assert.equal(createdAcc?.group, '科研')
     assert.equal(createdAcc?.name, '项目组')
     assert.equal(createdAcc?.managed, true)
@@ -140,8 +140,8 @@ test('manage/batch updates groups, renames, and enforces primary & global delete
   try {
     const batch = await post('inboxes/batch', {
       items: [
-        { prefix: 'box01', domain: 'uov.me' },
-        { prefix: 'box02', domain: 'uov.me' },
+        { prefix: 'box01', domain: 'example.org' },
+        { prefix: 'box02', domain: 'example.org' },
       ],
     })
     const ids = batch.data.created.map((c: any) => c.id)
@@ -169,7 +169,7 @@ test('manage/batch updates groups, renames, and enforces primary & global delete
     await assert.rejects(
       post('manage/batch', {
         action: 'delete',
-        items: [{ accountId: ids[0], confirmEmail: 'box01@uov.me' }],
+        items: [{ accountId: ids[0], confirmEmail: 'box01@example.org' }],
       }),
       (err: unknown) => err instanceof Problem && /禁用/.test(err.message),
     )
@@ -181,9 +181,9 @@ test('manage/batch updates groups, renames, and enforces primary & global delete
     const del = await post('manage/batch', {
       action: 'delete',
       items: [
-        { accountId: 1, confirmEmail: 'root@uov.me' },
-        { accountId: ids[0], confirmEmail: 'box01@uov.me' },
-        { accountId: ids[1], confirmEmail: 'box02@uov.me' },
+        { accountId: 1, confirmEmail: 'root@example.org' },
+        { accountId: ids[0], confirmEmail: 'box01@example.org' },
+        { accountId: ids[1], confirmEmail: 'box02@example.org' },
       ],
     })
     assert.deepEqual(del.data.succeeded, ids)
@@ -194,7 +194,7 @@ test('manage/batch updates groups, renames, and enforces primary & global delete
 
     state = await db.state(await db.settings())
     assert.equal(state.accounts.length, 1)
-    assert.equal(state.accounts[0].email, 'root@uov.me')
+    assert.equal(state.accounts[0].email, 'root@example.org')
   } finally {
     await mf.dispose()
   }

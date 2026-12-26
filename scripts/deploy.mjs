@@ -1,9 +1,9 @@
 import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
+import {bundle} from './build.mjs'
 const {CLOUDFLARE_ACCOUNT_ID:account,CLOUDFLARE_API_TOKEN:token,MAIL_MCP_ZONE_ID:zone}=process.env
 assert(account&&token&&zone,'Missing deployment credentials')
-const name='cloud-mail-mcp', hostname='mails.uov.me'
-const source=readFileSync('dist/worker.mjs')
+const name='cloud-mail-mcp'
 async function api(path,method='GET',body){
   const form=body instanceof FormData
   const response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+account+'/'+path,{
@@ -18,7 +18,18 @@ async function api(path,method='GET',body){
   return data.result??data
 }
 const domains=await api('workers/domains')
+const candidates=domains.filter(d=>d.service===name && d.zone_id===zone.trim() && d.hostname.startsWith('mails.'))
+const hostname=process.env.MAIL_MCP_HOSTNAME?.trim() || (candidates.length===1 && candidates[0].hostname)
+assert(hostname && /^mails\.(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(hostname),'Set MAIL_MCP_HOSTNAME to the gateway host in the configured zone')
 const existing=domains.find(d=>d.hostname===hostname)
+const domain=hostname.slice('mails.'.length)
+const sites={
+  gateway:`https://mails.${domain}`,
+  mail:`https://mail.${domain}`,
+  cn:`https://damail.${domain}`,
+  global:`https://dmails.${domain}`,
+}
+const source=await bundle(domain)
 assert(!existing||existing.service===name,'Hostname is already in use')
 const dbName=name+'-db',kvName=name+'-oauth'
 const db=(await api('d1/database?name='+dbName)).find(d=>d.name===dbName)??await api('d1/database','POST',{name:dbName})
@@ -60,4 +71,4 @@ await api('workers/scripts/'+name+'/schedules','PUT',[{cron:'15 3 * * *'}])
 if(!existing)await api('workers/domains','PUT',{hostname,zone_id:zone.trim(),service:name,environment:'production',enabled:true})
 console.log('Custom domain connected')
 const {smoke}=await import('./smoke.mjs')
-await smoke(query)
+await smoke(query,sites)

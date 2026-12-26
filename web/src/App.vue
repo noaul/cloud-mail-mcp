@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const gatewayHost = location.host
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   AlertCircle,
@@ -126,7 +127,7 @@ function normalizeState(raw: AppState): AppState {
       created: Number(raw.stats?.created ?? 0),
       sent: Number(raw.stats?.sent ?? 0)
     },
-    endpoint: raw.endpoint || 'https://mails.uov.me/mcp'
+    endpoint: raw.endpoint || location.origin + '/mcp'
   }
 }
 
@@ -282,7 +283,7 @@ const draftCount = computed(() =>
           <BrandMark :size="32" />
           <div class="truncate">
             <div class="brand-title">Mail Hub MCP</div>
-            <div class="brand-sub mono">mails.uov.me</div>
+            <div class="brand-sub mono">{{ gatewayHost }}</div>
           </div>
         </div>
         <button

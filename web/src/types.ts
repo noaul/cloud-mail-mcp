@@ -47,6 +47,8 @@ export interface Client {
   permissions: string[]
   mode: AccessMode
   accounts: number[]
+  groups?: string[]
+  prefixes?: string[]
   created: number
 }
 
@@ -234,14 +236,14 @@ export const ACCESS_MODE_META: Record<
   { label: string; short: string; desc: string }
 > = {
   managed: {
-    label: '托管邮箱与额外勾选',
+    label: '托管邮箱与额外规则',
     short: '托管邮箱',
-    desc: '可访问 MCP 创建的邮箱及下方勾选地址'
+    desc: '可访问 MCP 创建的邮箱，并叠加下方勾选的分组、前缀或具体邮箱'
   },
   selected: {
-    label: '仅指定邮箱',
-    short: '指定邮箱',
-    desc: '仅可访问下方勾选邮箱及该客户端新建的地址'
+    label: '仅指定范围',
+    short: '指定范围',
+    desc: '仅可访问下方勾选的分组、前缀、具体邮箱及该客户端新建的地址'
   },
   all: {
     label: '全部自建邮箱',

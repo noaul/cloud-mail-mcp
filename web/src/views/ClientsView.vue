@@ -249,6 +249,13 @@ function sameNumberSet(a: readonly number[], b: readonly number[]): boolean {
 }
 
 // Unified Create / Edit Client Modal (Cloud Mail + External DaMail)
+const PREFIX_RULE_RE = /^[a-z0-9_.-]+$/
+
+function emailPrefix(email: string): string {
+  const at = email.indexOf('@')
+  return (at > 0 ? email.slice(0, at) : email).toLowerCase()
+}
+
 const formModal = reactive<{
   open: boolean
   tab: 'cloud' | 'external'
@@ -258,6 +265,11 @@ const formModal = reactive<{
   permissions: string[]
   mode: AccessMode
   accounts: number[]
+  groups: string[]
+  prefixes: string[]
+  customGroupInput: string
+  customPrefixInput: string
+  prefixQuery: string
   accountQuery: string
   extAccounts: string[]
   extInitialOfflineIds: string[]
@@ -274,6 +286,11 @@ const formModal = reactive<{
   permissions: ['read'],
   mode: 'managed',
   accounts: [],
+  groups: [],
+  prefixes: [],
+  customGroupInput: '',
+  customPrefixInput: '',
+  prefixQuery: '',
   accountQuery: '',
   extAccounts: [],
   extInitialOfflineIds: [],
@@ -291,6 +308,11 @@ function openCreateClient() {
   formModal.permissions = ['read']
   formModal.mode = 'managed'
   formModal.accounts = []
+  formModal.groups = []
+  formModal.prefixes = []
+  formModal.customGroupInput = ''
+  formModal.customPrefixInput = ''
+  formModal.prefixQuery = ''
   formModal.accountQuery = ''
   formModal.extAccounts = []
   formModal.extInitialOfflineIds = []
@@ -300,10 +322,9 @@ function openCreateClient() {
   formModal.open = true
 }
 
+let extTouched = false
 function openEditClient(client: Client, initialTab: 'cloud' | 'external' = 'cloud') {
-  const currentExt = extGrantMap.value.get(client.id)
-  const existingMap = extAccountMap.value
-  const currentExtAccounts = currentExt ? [...currentExt.accounts] : []
+  extTouched = false
   formModal.editingId = client.id
   formModal.tab = initialTab
   formModal.name = client.name
@@ -311,7 +332,22 @@ function openEditClient(client: Client, initialTab: 'cloud' | 'external' = 'clou
   formModal.permissions = [...client.permissions]
   formModal.mode = client.mode
   formModal.accounts = [...client.accounts]
+  formModal.groups = [...(client.groups ?? [])]
+  formModal.prefixes = [...(client.prefixes ?? [])]
+  formModal.customGroupInput = ''
+  formModal.customPrefixInput = ''
+  formModal.prefixQuery = ''
   formModal.accountQuery = ''
+  syncExternalSelection(client.id)
+  formModal.extQuery = ''
+  formModal.extRegion = 'all'
+  formModal.open = true
+}
+
+function syncExternalSelection(clientId: string) {
+  const currentExt = extGrantMap.value.get(clientId)
+  const existingMap = extAccountMap.value
+  const currentExtAccounts = currentExt ? [...currentExt.accounts] : []
   formModal.extAccounts = currentExtAccounts
   formModal.extInitialOfflineIds = currentExtAccounts.filter(
     (id) => !existingMap.has(id)
@@ -321,10 +357,85 @@ function openEditClient(client: Client, initialTab: 'cloud' | 'external' = 'clou
         VALID_EXTERNAL_PERMS.has(p)
       )
     : []
-  formModal.extQuery = ''
-  formModal.extRegion = 'all'
-  formModal.open = true
 }
+
+watch(extGrants, () => {
+  if (formModal.open && formModal.editingId && !extTouched) {
+    syncExternalSelection(formModal.editingId)
+  }
+})
+
+const nonPrimaryAccounts = computed(() =>
+  props.state.accounts.filter((a) => !a.primary)
+)
+
+const availableGroups = computed(() => {
+  const counts = new Map<string, number>()
+  for (const acc of nonPrimaryAccounts.value) {
+    if (acc.group) {
+      counts.set(acc.group, (counts.get(acc.group) ?? 0) + 1)
+    }
+  }
+  for (const selected of formModal.groups) {
+    if (!counts.has(selected)) counts.set(selected, 0)
+  }
+  return [...counts.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+})
+
+const availablePrefixes = computed(() => {
+  const set = new Set<string>(formModal.prefixes)
+  for (const acc of nonPrimaryAccounts.value) {
+    const p = emailPrefix(acc.email)
+    if (p) set.add(p)
+  }
+  const q = formModal.prefixQuery.trim().toLowerCase()
+  return [...set]
+    .filter((p) => !q || p.includes(q))
+    .map((prefix) => ({
+      prefix,
+      count: nonPrimaryAccounts.value.filter((a) =>
+        emailPrefix(a.email).startsWith(prefix)
+      ).length
+    }))
+    .sort((a, b) => {
+      const aSel = formModal.prefixes.includes(a.prefix) ? 1 : 0
+      const bSel = formModal.prefixes.includes(b.prefix) ? 1 : 0
+      if (aSel !== bSel) return bSel - aSel
+      return b.count - a.count || a.prefix.localeCompare(b.prefix)
+    })
+})
+
+function accountMatchedByRule(acc: {
+  email: string
+  primary: boolean
+  group: string
+}): boolean {
+  if (acc.primary) return false
+  if (acc.group && formModal.groups.includes(acc.group)) return true
+  if (formModal.prefixes.length > 0) {
+    const local = emailPrefix(acc.email)
+    if (formModal.prefixes.some((p) => local.startsWith(p))) return true
+  }
+  return false
+}
+
+const matchedCloudCount = computed(() => {
+  if (formModal.permissions.length === 0) return 0
+  if (formModal.mode === 'all') return props.state.accounts.length
+  let count = 0
+  for (const acc of props.state.accounts) {
+    if (
+      formModal.accounts.includes(acc.id) ||
+      (formModal.mode === 'managed' && acc.managed) ||
+      accountMatchedByRule(acc)
+    ) {
+      count++
+    }
+  }
+  return count
+})
 
 const filteredSelectableAccounts = computed(() => {
   const q = formModal.accountQuery.trim().toLowerCase()
@@ -378,19 +489,78 @@ function toggleAccount(id: number) {
   else formModal.accounts.push(id)
 }
 
+function toggleGroup(group: string) {
+  const idx = formModal.groups.indexOf(group)
+  if (idx >= 0) formModal.groups.splice(idx, 1)
+  else formModal.groups.push(group)
+}
+
+function addCustomGroup() {
+  const parts = formModal.customGroupInput
+    .split(/[,，;；\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (parts.length === 0) return
+  for (const g of parts) {
+    if (g.length > 64 || /[\x00-\x1f\x7f]/.test(g)) {
+      toast.warning(`分组名称「${g}」格式无效（最多 64 字符）`)
+      return
+    }
+    if (!formModal.groups.includes(g)) formModal.groups.push(g)
+  }
+  formModal.customGroupInput = ''
+}
+
+function togglePrefix(prefix: string) {
+  const idx = formModal.prefixes.indexOf(prefix)
+  if (idx >= 0) formModal.prefixes.splice(idx, 1)
+  else formModal.prefixes.push(prefix)
+}
+
+function addCustomPrefix() {
+  const parts = formModal.customPrefixInput
+    .split(/[\s,，;；]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+  if (parts.length === 0) return
+  for (const p of parts) {
+    if (p.length > 64 || !PREFIX_RULE_RE.test(p)) {
+      toast.warning(`前缀「${p}」仅支持字母、数字、下划线、点与连字符`)
+      return
+    }
+    if (!formModal.prefixes.includes(p)) formModal.prefixes.push(p)
+  }
+  formModal.customPrefixInput = ''
+}
+
+function selectAllVisibleAccounts() {
+  const set = new Set(formModal.accounts)
+  for (const acc of filteredSelectableAccounts.value) {
+    set.add(acc.id)
+  }
+  formModal.accounts = Array.from(set)
+}
+
+function clearSelectedAccounts() {
+  formModal.accounts = []
+}
+
 function toggleExtAccount(id: string) {
+  extTouched = true
   const idx = formModal.extAccounts.indexOf(id)
   if (idx >= 0) formModal.extAccounts.splice(idx, 1)
   else formModal.extAccounts.push(id)
 }
 
 function toggleExtPermission(key: ExternalPermission) {
+  extTouched = true
   const idx = formModal.extPermissions.indexOf(key)
   if (idx >= 0) formModal.extPermissions.splice(idx, 1)
   else formModal.extPermissions.push(key)
 }
 
 function selectAllVisibleExtAccounts() {
+  extTouched = true
   const set = new Set(formModal.extAccounts)
   for (const acc of filteredSelectableExtAccounts.value) {
     set.add(acc.id)
@@ -399,6 +569,7 @@ function selectAllVisibleExtAccounts() {
 }
 
 function clearExtSelection() {
+  extTouched = true
   formModal.extAccounts = []
   formModal.extPermissions = []
 }
@@ -457,13 +628,21 @@ async function submitClientForm() {
     toast.warning('第三方邮箱请同时勾选账号与权限，或点击清空')
     return
   }
+  if (formModal.permissions.length && formModal.mode !== 'all' &&
+      (formModal.customGroupInput.trim() || formModal.customPrefixInput.trim())) {
+    formModal.tab = 'cloud'
+    toast.warning('还有未添加的分组或前缀。请先添加并核对范围，或清空输入框。')
+    return
+  }
   if (
     formModal.permissions.length > 0 &&
     formModal.mode === 'selected' &&
-    formModal.accounts.length === 0
+    formModal.accounts.length === 0 &&
+    formModal.groups.length === 0 &&
+    formModal.prefixes.length === 0
   ) {
     formModal.tab = 'cloud'
-    toast.warning('指定邮箱模式下请至少勾选一个自建邮箱')
+    toast.warning('仅指定范围模式下请至少勾选一个分组、前缀或具体邮箱')
     return
   }
   if (
@@ -482,10 +661,11 @@ async function submitClientForm() {
   ]
   const effectiveMode: AccessMode =
     formModal.permissions.length === 0 ? 'selected' : formModal.mode
-  const accountsPayload =
+  const scopedCloud =
     effectiveMode !== 'all' && formModal.permissions.length > 0
-      ? [...formModal.accounts]
-      : []
+  const accountsPayload = scopedCloud ? [...formModal.accounts] : []
+  const groupsPayload = scopedCloud ? [...formModal.groups] : []
+  const prefixesPayload = scopedCloud ? [...formModal.prefixes] : []
 
   formModal.submitting = true
   try {
@@ -496,25 +676,37 @@ async function submitClientForm() {
         existingClient && existingClient.mode !== 'all'
           ? existingClient.accounts
           : []
+      const existingCloudGroups =
+        existingClient && existingClient.mode !== 'all'
+          ? existingClient.groups ?? []
+          : []
+      const existingCloudPrefixes =
+        existingClient && existingClient.mode !== 'all'
+          ? existingClient.prefixes ?? []
+          : []
       const cloudChanged =
         !existingClient ||
         existingClient.mode !== effectiveMode ||
         !sameStringSet(existingClient.permissions, formModal.permissions) ||
-        !sameNumberSet(existingCloudAccounts, accountsPayload)
+        !sameNumberSet(existingCloudAccounts, accountsPayload) ||
+        !sameStringSet(existingCloudGroups, groupsPayload) ||
+        !sameStringSet(existingCloudPrefixes, prefixesPayload)
 
       const existingExt = extGrantMap.value.get(clientId)
       const prevExtAcc = existingExt ? existingExt.accounts : []
       const prevExtPerm = existingExt ? existingExt.permissions : []
-      const extChanged =
+      const extChanged = extTouched && (
         !sameStringSet(prevExtAcc, cleanExtAccounts) ||
-        !sameStringSet(prevExtPerm, cleanExtPerms)
+        !sameStringSet(prevExtPerm, cleanExtPerms))
 
       if (cloudChanged) {
         await postUpdateClient({
           id: clientId,
           permissions: [...formModal.permissions],
           mode: effectiveMode,
-          accounts: accountsPayload
+          accounts: accountsPayload,
+          groups: groupsPayload,
+          prefixes: prefixesPayload
         })
       }
       if (extChanged) {
@@ -536,7 +728,9 @@ async function submitClientForm() {
         name: createdName,
         permissions: [...formModal.permissions],
         mode: effectiveMode,
-        accounts: accountsPayload
+        accounts: accountsPayload,
+        groups: groupsPayload,
+        prefixes: prefixesPayload
       })
       formModal.open = false
 
@@ -734,6 +928,32 @@ async function confirmRevoke() {
                 >
                   <span class="mono">{{ perm }}</span>
                   <span>{{ PERMISSION_MAP[perm]?.label || perm }}</span>
+                </span>
+                <span
+                  v-for="grp in (client.mode !== 'all' ? client.groups ?? [] : []).slice(0, 4)"
+                  :key="`grp-${grp}`"
+                  class="badge badge-info"
+                >
+                  分组：{{ grp }}
+                </span>
+                <span
+                  v-if="client.mode !== 'all' && (client.groups?.length ?? 0) > 4"
+                  class="scope-accounts"
+                >
+                  等 {{ client.groups!.length }} 个分组
+                </span>
+                <span
+                  v-for="pre in (client.mode !== 'all' ? client.prefixes ?? [] : []).slice(0, 4)"
+                  :key="`pre-${pre}`"
+                  class="badge badge-accent mono"
+                >
+                  前缀：{{ pre }}*
+                </span>
+                <span
+                  v-if="client.mode !== 'all' && (client.prefixes?.length ?? 0) > 4"
+                  class="scope-accounts"
+                >
+                  等 {{ client.prefixes!.length }} 个前缀
                 </span>
                 <span
                   v-if="
@@ -946,7 +1166,12 @@ async function confirmRevoke() {
           </div>
 
           <div v-if="formModal.permissions.length > 0" class="field">
-            <label class="field-label">自建邮箱范围</label>
+            <div class="selected-head">
+              <label class="field-label">自建邮箱范围</label>
+              <span v-if="state.accounts.length > 0" class="scope-summary">
+                当前共命中 {{ matchedCloudCount }} / {{ state.accounts.length }} 个自建邮箱
+              </span>
+            </div>
             <div class="mode-list">
               <label
                 v-for="modeKey in (['managed', 'selected', 'all'] as AccessMode[])"
@@ -968,44 +1193,192 @@ async function confirmRevoke() {
             </div>
           </div>
 
-          <div
+          <template
             v-if="formModal.permissions.length > 0 && formModal.mode !== 'all'"
-            class="field"
           >
-            <div class="selected-head">
-              <label class="field-label">
-                勾选自建邮箱（已选 {{ formModal.accounts.length }} 个）
-              </label>
-              <input
-                v-model="formModal.accountQuery"
-                type="search"
-                class="input input-compact"
-                placeholder="筛选自建邮箱..."
-              />
-            </div>
+            <!-- Group multi-select -->
+            <div class="field">
+              <div class="selected-head">
+                <label class="field-label">
+                  按分组多选（已选 {{ formModal.groups.length }} 个，不含主账号）
+                </label>
+                <button
+                  v-if="formModal.groups.length > 0"
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  @click="formModal.groups = []"
+                >
+                  清空分组
+                </button>
+              </div>
 
-            <div v-if="state.accounts.length === 0" class="callout">
-              暂无可选邮箱，可先在「自建邮箱」页面创建。
-            </div>
+              <div v-if="availableGroups.length > 0" class="rule-chips">
+                <label
+                  v-for="item in availableGroups"
+                  :key="item.name"
+                  class="rule-chip"
+                  :class="{ checked: formModal.groups.includes(item.name) }"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="formModal.groups.includes(item.name)"
+                    @change="toggleGroup(item.name)"
+                  />
+                  <span>{{ item.name }}</span>
+                  <span class="chip-count num">{{ item.count }}</span>
+                </label>
+              </div>
+              <div v-else class="rule-empty">暂无已有分组，可在下方预填分组名。</div>
 
-            <div v-else class="account-picker">
-              <label
-                v-for="acc in filteredSelectableAccounts"
-                :key="acc.id"
-                class="account-check-row"
-              >
+              <div class="rule-add-row">
                 <input
-                  type="checkbox"
-                  :checked="formModal.accounts.includes(acc.id)"
-                  @change="toggleAccount(acc.id)"
+                  v-model="formModal.customGroupInput"
+                  type="text"
+                  class="input input-compact rule-add-input"
+                  placeholder="输入自定义分组名（回车添加）"
+                  @keydown.enter.prevent="addCustomGroup"
                 />
-                <span class="mono truncate">{{ acc.email }}</span>
-                <span v-if="acc.primary" class="badge badge-accent">主账号</span>
-                <span v-else-if="acc.managed" class="badge badge-success">托管</span>
-                <span v-if="acc.group" class="badge">{{ acc.group }}</span>
-              </label>
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  :disabled="!formModal.customGroupInput.trim()"
+                  @click="addCustomGroup"
+                >
+                  添加分组
+                </button>
+              </div>
             </div>
-          </div>
+
+            <!-- Prefix multi-select -->
+            <div class="field">
+              <div class="selected-head">
+                <label class="field-label">
+                  按前缀多选（已选 {{ formModal.prefixes.length }} 个，匹配开头，不含主账号）
+                </label>
+                <div class="picker-tools">
+                  <input
+                    v-if="availablePrefixes.length > 8 || formModal.prefixQuery"
+                    v-model="formModal.prefixQuery"
+                    type="search"
+                    class="input input-compact"
+                    placeholder="筛选已有前缀..."
+                  />
+                  <button
+                    v-if="formModal.prefixes.length > 0"
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    @click="formModal.prefixes = []"
+                  >
+                    清空前缀
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="availablePrefixes.length > 0" class="rule-chips">
+                <label
+                  v-for="item in availablePrefixes"
+                  :key="item.prefix"
+                  class="rule-chip mono"
+                  :class="{ checked: formModal.prefixes.includes(item.prefix) }"
+                  :title="`匹配所有以 ${item.prefix} 开头的非主自建邮箱`"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="formModal.prefixes.includes(item.prefix)"
+                    @change="togglePrefix(item.prefix)"
+                  />
+                  <span>{{ item.prefix }}*</span>
+                  <span class="chip-count num">{{ item.count }}</span>
+                </label>
+              </div>
+              <div v-else class="rule-empty">
+                {{ formModal.prefixQuery ? '没有匹配的已有前缀。' : '暂无可选前缀，可在下方直接输入前缀。' }}
+              </div>
+
+              <div class="rule-add-row">
+                <input
+                  v-model="formModal.customPrefixInput"
+                  type="text"
+                  class="input input-compact rule-add-input mono"
+                  placeholder="输入自定义开头前缀，支持逗号/空格分隔（如 vip, team_）"
+                  @keydown.enter.prevent="addCustomPrefix"
+                />
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  :disabled="!formModal.customPrefixInput.trim()"
+                  @click="addCustomPrefix"
+                >
+                  添加前缀
+                </button>
+              </div>
+            </div>
+
+            <!-- Individual accounts picker -->
+            <div class="field">
+              <div class="selected-head">
+                <label class="field-label">
+                  精确勾选自建邮箱（已选 {{ formModal.accounts.length }} 个）
+                </label>
+                <div class="picker-tools">
+                  <button
+                    v-if="filteredSelectableAccounts.length > 0"
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    @click="selectAllVisibleAccounts"
+                  >
+                    全选当前
+                  </button>
+                  <button
+                    v-if="formModal.accounts.length > 0"
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    @click="clearSelectedAccounts"
+                  >
+                    清空勾选
+                  </button>
+                  <input
+                    v-model="formModal.accountQuery"
+                    type="search"
+                    class="input input-compact"
+                    placeholder="筛选自建邮箱..."
+                  />
+                </div>
+              </div>
+
+              <div v-if="state.accounts.length === 0" class="callout">
+                暂无可选邮箱，可先在「自建邮箱」页面创建。
+              </div>
+
+              <div v-else class="account-picker">
+                <label
+                  v-for="acc in filteredSelectableAccounts"
+                  :key="acc.id"
+                  class="account-check-row"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="formModal.accounts.includes(acc.id)"
+                    @change="toggleAccount(acc.id)"
+                  />
+                  <span class="mono truncate">{{ acc.email }}</span>
+                  <span v-if="acc.primary" class="badge badge-accent">主账号</span>
+                  <span v-else-if="acc.managed" class="badge badge-success">托管</span>
+                  <span v-if="acc.group" class="badge">{{ acc.group }}</span>
+                  <span
+                    v-if="
+                      !formModal.accounts.includes(acc.id) &&
+                      (accountMatchedByRule(acc) ||
+                        (formModal.mode === 'managed' && acc.managed))
+                    "
+                    class="badge badge-info"
+                  >
+                    规则已命中
+                  </span>
+                </label>
+              </div>
+            </div>
+          </template>
         </template>
 
         <!-- TAB 2: External DaMail -->
@@ -1493,6 +1866,67 @@ async function confirmRevoke() {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.scope-summary {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.rule-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 112px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--bg-subtle);
+}
+
+.rule-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.rule-chip.checked {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.rule-chip input[type='checkbox'] {
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+.chip-count {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.rule-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.rule-add-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rule-add-input {
+  flex: 1;
+  width: auto;
 }
 
 .picker-tools {
