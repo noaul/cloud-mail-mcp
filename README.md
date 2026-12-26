@@ -7,13 +7,14 @@
   <img src="docs/mail-hub-light.png" alt="使用示例数据的 Mail Hub 管理台，显示服务地址、草稿、调用统计和配额">
 </picture>
 
-## 对接的上游项目
+## 对接的上游项目与组件
 
-本项目本身不是独立的邮件服务器，而是运行在 Cloudflare Workers 上的统一 MCP 聚合与权限网关，面向以下两类开源自托管邮箱项目提供远程 MCP 接口（以及面向自建邮箱的 REST API）：
+本项目本身不是独立的邮件服务器，而是运行在 Cloudflare Workers 上的统一 MCP 聚合与权限网关，面向以下开源自托管邮箱项目及自建发信组件提供统一接入：
 
-| 上游项目 | 定位与覆盖邮箱 | 网关接入方式 | 提供的能力与边界 |
+| 项目 / 组件 | 定位与覆盖范围 | 接入方式 | 提供的能力与边界 |
 | --- | --- | --- | --- |
-| **[Cloud Mail](https://github.com/maillab/cloud-mail)** (`maillab/cloud-mail`) | 基于 Cloudflare Workers、Email Routing、D1/KV/R2 的自建域名邮箱平台 | 通过 Cloudflare Service Binding (`MAIL` → `MailMcpBridge`) 进行 Worker 间 RPC 调用，复用 `/mcp-connect` 主账号登录交接页，无需直连其数据库 | 提供 11 个自建邮箱 MCP 工具及 `/api/v1` REST API，覆盖建箱、分组、收信、附件、草稿、直接发信、软删除与验证码提取 |
+| **[Cloud Mail](https://github.com/maillab/cloud-mail)** (`maillab/cloud-mail`，配套扩展见 [`noaul/cloud-mail`](https://github.com/noaul/cloud-mail)) | 基于 Cloudflare Workers、Email Routing、D1/KV/R2 的自建域名邮箱平台 | 通过 Cloudflare Service Binding (`MAIL` → `MailMcpBridge`) 进行 Worker 间 RPC 调用，复用 `/mcp-connect` 主账号登录交接页，无需直连其数据库 | 提供 11 个自建邮箱 MCP 工具及 `/api/v1` REST API，覆盖建箱、分组、收信、附件、草稿、直接发信、软删除与验证码提取 |
+| **自建发信服务（Node.js Relay + [Stalwart](https://github.com/stalwartlabs/stalwart)）** | 面向自建域名邮箱的独立纯出站发信服务（HTTPS 中继 + DKIM 签名 + 纯发信 Stalwart MTA） | 由 `cloud-mail` 按发件域名通过 Worker Secret `OUTBOUND_RELAY` 以 HTTPS `POST /v1/send`（禁用重定向，发布前以 `POST /v1/check` 体检）调用 | 仅监听本机回环与容器共享回环提交，关闭公网入站邮件端口，仅通过出站 25 端口配合 SPF / DKIM / DMARC / PTR 直发；失败时不切换其他通道重发 |
 | **[DaMail](https://github.com/gopkg-dev/damail)** (`gopkg-dev/damail`) | 自托管多邮箱聚合中心，通过 IMAP IDLE / SMTP、Microsoft Graph 同步主流第三方邮箱 | 通过受限 HTTPS API（`/api/v1/*`，校验证书主机并禁用重定向）同时对接**国内**（`cn`，如 QQ / Foxmail / 163）与**海外**（`global`，如 Gmail / Outlook）两套独立实例 | 按客户端显式授权动态暴露 `external_*` 工具，支持查信、附件、标记及草稿；不提供直接发信或删除，草稿提交后在 DaMail 网页人工审批 |
 
 ## 系统架构
@@ -36,11 +37,18 @@ flowchart TB
   end
 
   subgraph SelfHosted["自建域名邮箱 · Cloud Mail (maillab/cloud-mail)"]
-    CM["cloud-mail Worker<br/>MailMcpBridge + /mcp-connect<br/>(自有 D1 / R2)"]
-    Inbound["收信：Cloudflare Email Routing"]
-    Outbound["发信：Cloudflare Email / Resend / SMTP"]
+    CM["cloud-mail Worker<br/>MailMcpBridge + /mcp-connect<br/>(自有 D1 / R2 · 站内本地投递)"]
+    Inbound["收信：Cloudflare Email Routing<br/>主域名全收 / 子域名精确规则"]
+    FallbackOut["其他发信：Cloudflare Email / Resend<br/>(未走中继的域名)"]
     Inbound --> CM
-    CM --> Outbound
+    CM --> FallbackOut
+  end
+
+  subgraph SelfOutbound["自建发信服务 · Node.js Relay + Stalwart"]
+    Proxy["TLS 反向代理<br/>smtp.example.org (/v1/send · /v1/check)"]
+    Relay["Node.js 发信中继<br/>令牌与发信域名校验 · DKIM 签名"]
+    MTA["Stalwart Mail Server (仅发信 MTA)<br/>共享回环提交 · 出站 25 端口直发<br/>(SPF / DKIM / DMARC / PTR)"]
+    Proxy --> Relay --> MTA
   end
 
   subgraph External["第三方聚合邮箱 · DaMail (gopkg-dev/damail)"]
@@ -58,6 +66,7 @@ flowchart TB
   Browser -.->|"主账号登录交接 /mcp-connect"| CM
 
   Core -->|"Service Binding: MAIL"| CM
+  CM -->|"HTTPS POST /v1/send (OUTBOUND_RELAY)"| Proxy
   Core -->|"HTTPS /api/v1/* (DAMAIL_CN_KEY)"| DMCN
   Core -->|"HTTPS /api/v1/* (DAMAIL_GLOBAL_KEY)"| DMGL
 ```
@@ -65,8 +74,11 @@ flowchart TB
 ### 收发邮件与自建邮箱链路
 
 - **自建域名邮箱管理**：管理员、获授权的 MCP 客户端或 REST 密钥均可在 `cloud-mail` 可用域名下创建新地址（指定前缀或按字符规则生成）、改名、分组与受控软删除。网关在自有 D1 中维护托管标记、创建来源、分组及近 30 天调用记录，按客户端策略隔离可见邮箱，并拒绝恢复已删除的旧地址。
-- **自建邮箱收信**：公网邮件经 **Cloudflare Email Routing** 路由到 `cloud-mail` Worker 解析入库（正文存 D1、附件存 R2）。MCP 客户端调用 `email_search` / `email_read` / `email_attachment` 时，网关校验范围并对主题、正文和附件名自动遮盖常见验证码；脚本可使用仅含 `code` 权限的 REST API（`GET /api/v1/inboxes/{id}/code`）提取近期验证码，默认走本地规则，按需调用 Workers AI 兜底。
-- **自建邮箱发信**：`email_compose`、草稿 `submit`、管理台发件及 REST `POST /api/v1/messages/send` 均经过网关统一处理——使用 `parse5` 白名单重建受限 HTML、套用排版模板与独立邮箱签名、执行每日配额扣减及 5 分钟原子去重，再经 `MAIL` Service Binding 交由 `cloud-mail` 的出站通道（Cloudflare Email / Resend / SMTP 等）立即投递。草稿更新与提交受 `revision` 乐观锁保护，结果未明时记为 `unknown` 防止重复发信。
+- **自建邮箱收信**：公网邮件经 **Cloudflare Email Routing**（主域名全收或子域名精确收件规则）路由到 `cloud-mail` Worker 解析入库（正文存 D1、附件存 R2）。MCP 客户端调用 `email_search` / `email_read` / `email_attachment` 时，网关校验范围并对主题、正文和附件名自动遮盖常见验证码；脚本可使用仅含 `code` 权限的 REST API（`GET /api/v1/inboxes/{id}/code`）提取近期验证码，默认走本地规则，按需调用 Workers AI 兜底。
+- **自建邮箱发信（含自建发信中继）**：`email_compose`、草稿 `submit`、管理台发件及 REST `POST /api/v1/messages/send` 均先在网关完成 `parse5` 白名单受限 HTML 重建、排版模板与独立邮箱签名渲染、每日配额扣减及 5 分钟原子去重，再经 `MAIL` Service Binding 交给 `cloud-mail`：
+  - **站内投递**：收件人全部为站内地址时直接在 `cloud-mail` 本地投递，不经外部中继。
+  - **自建发信服务**：发往站外且发件域名命中 `OUTBOUND_RELAY` 时，`cloud-mail` 将正文（保留富文本 HTML 与纯文本备用版本）及附件通过 HTTPS `POST /v1/send`（严格禁用重定向）提交到自建发信服务；反向代理终止 TLS 后转交只监听本机回环的 Node.js 中继校验令牌、域名与发件地址并签署 DKIM，再通过容器共享回环接口提交给纯出站 **Stalwart Mail Server** 实例，由 Stalwart 队列经出站 25 端口配合 SPF / DKIM / DMARC 与 rDNS PTR 直发公网。
+  - **回退与幂等保护**：未配置中继的域名继续使用 Cloudflare Email 或 Resend；中继或出站异常时不自动切换通道重发，草稿更新与提交受 `revision` 乐观锁保护，结果未明时记为 `unknown` 防止重复投递。
 - **第三方邮箱收信与审批发信**：国内与海外两套 **DaMail** 实例分别通过 IMAP IDLE / Microsoft Graph 与上游邮箱服务商同步邮件并执行实际发信。网关按 `cn:<id>` / `global:<id>` 命名空间聚合账号，单台离线不影响另一台；读信同样遮盖验证码并限制正文长度与附件大小；写信仅开放 `external_email_draft`，网关完成富文本排版渲染与客户端隔离去重后写入对应 DaMail，提交后进入 DaMail 网页审批队列，人工确认后才由 DaMail 发出。
 
 ### 网关核心模块
