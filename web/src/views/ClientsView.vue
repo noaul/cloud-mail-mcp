@@ -36,6 +36,7 @@ import {
   postCreateClient,
   postExternalGrant,
   postExternalList,
+  postOAuthCleanup,
   postRevokeClient,
   postUpdateClient
 } from '../api'
@@ -271,6 +272,7 @@ const formModal = reactive<{
   customPrefixInput: string
   prefixQuery: string
   accountQuery: string
+  onlyMatchedAccounts: boolean
   extAccounts: string[]
   extInitialOfflineIds: string[]
   extPermissions: ExternalPermission[]
@@ -292,6 +294,7 @@ const formModal = reactive<{
   customPrefixInput: '',
   prefixQuery: '',
   accountQuery: '',
+  onlyMatchedAccounts: false,
   extAccounts: [],
   extInitialOfflineIds: [],
   extPermissions: [],
@@ -314,6 +317,7 @@ function openCreateClient() {
   formModal.customPrefixInput = ''
   formModal.prefixQuery = ''
   formModal.accountQuery = ''
+  formModal.onlyMatchedAccounts = false
   formModal.extAccounts = []
   formModal.extInitialOfflineIds = []
   formModal.extPermissions = []
@@ -338,6 +342,7 @@ function openEditClient(client: Client, initialTab: 'cloud' | 'external' = 'clou
   formModal.customPrefixInput = ''
   formModal.prefixQuery = ''
   formModal.accountQuery = ''
+  formModal.onlyMatchedAccounts = false
   syncExternalSelection(client.id)
   formModal.extQuery = ''
   formModal.extRegion = 'all'
@@ -407,6 +412,27 @@ const availablePrefixes = computed(() => {
     })
 })
 
+function accountMatchReasons(acc: {
+  id: number
+  email: string
+  primary: boolean
+  managed: boolean
+  group: string
+}): string[] {
+  const reasons: string[] = []
+  if (formModal.mode === 'all') return ['全部自建']
+  if (formModal.mode === 'managed' && acc.managed) reasons.push('托管命中')
+  if (!acc.primary) {
+    if (acc.group && formModal.groups.includes(acc.group)) reasons.push('分组命中')
+    if (formModal.prefixes.length > 0) {
+      const local = emailPrefix(acc.email)
+      if (formModal.prefixes.some((p) => local.startsWith(p))) reasons.push('前缀命中')
+    }
+  }
+  if (formModal.accounts.includes(acc.id)) reasons.push('精确勾选')
+  return reasons
+}
+
 function accountMatchedByRule(acc: {
   email: string
   primary: boolean
@@ -419,6 +445,47 @@ function accountMatchedByRule(acc: {
     if (formModal.prefixes.some((p) => local.startsWith(p))) return true
   }
   return false
+}
+
+const includeManagedRule = computed({
+  get: () => formModal.mode === 'managed',
+  set: (checked: boolean) => {
+    formModal.mode = checked ? 'managed' : 'selected'
+  }
+})
+
+function selectRulesScope() {
+  if (formModal.mode === 'all') {
+    formModal.mode = 'selected'
+  }
+}
+
+const activeRuleChips = computed(() => {
+  const chips: { key: string; label: string; tone: string }[] = []
+  if (formModal.mode === 'managed') {
+    chips.push({ key: 'managed', label: '所有 MCP 托管邮箱', tone: 'badge-success' })
+  }
+  for (const g of formModal.groups) {
+    chips.push({ key: `group:${g}`, label: `分组：${g}`, tone: 'badge-info' })
+  }
+  for (const p of formModal.prefixes) {
+    chips.push({ key: `prefix:${p}`, label: `前缀：${p}*`, tone: 'badge-accent' })
+  }
+  if (formModal.accounts.length > 0) {
+    chips.push({
+      key: 'accounts',
+      label: `精确勾选 ${formModal.accounts.length} 个邮箱`,
+      tone: ''
+    })
+  }
+  return chips
+})
+
+function clearAllScopeRules() {
+  formModal.mode = 'selected'
+  formModal.groups = []
+  formModal.prefixes = []
+  formModal.accounts = []
 }
 
 const matchedCloudCount = computed(() => {
@@ -439,13 +506,17 @@ const matchedCloudCount = computed(() => {
 
 const filteredSelectableAccounts = computed(() => {
   const q = formModal.accountQuery.trim().toLowerCase()
-  if (!q) return props.state.accounts
-  return props.state.accounts.filter(
-    (a) =>
+  return props.state.accounts.filter((a) => {
+    if (formModal.onlyMatchedAccounts && accountMatchReasons(a).length === 0) {
+      return false
+    }
+    if (!q) return true
+    return (
       a.email.toLowerCase().includes(q) ||
       (a.name || '').toLowerCase().includes(q) ||
       (a.group || '').toLowerCase().includes(q)
-  )
+    )
+  })
 })
 
 const modalOfflineExtIds = computed(() => {
@@ -803,6 +874,24 @@ async function confirmRevoke() {
     revokeModal.submitting = false
   }
 }
+const cleaningOAuth = ref(false)
+
+async function handleCleanupOAuth() {
+  cleaningOAuth.value = true
+  try {
+    const res = await postOAuthCleanup()
+    if (res.removedClients > 0) {
+      toast.success(`已清理 ${res.removedClients} 条未授权的 OAuth 临时注册记录（保留 ${res.keptClients} 条已授权）`)
+    } else {
+      toast.info(`没有可清理的未授权 OAuth 临时注册（当前保留 ${res.keptClients} 条已授权）`)
+    }
+  } catch (err) {
+    handleError(err, '清理临时注册失败')
+  } finally {
+    cleaningOAuth.value = false
+  }
+}
+
 </script>
 
 <template>
@@ -846,10 +935,24 @@ async function confirmRevoke() {
         </button>
       </div>
 
-      <button type="button" class="btn btn-primary" @click="openCreateClient">
-        <Plus :size="15" />
-        <span>新建客户端令牌</span>
-      </button>
+      <div class="toolbar-actions">
+        <button
+          type="button"
+          class="btn"
+          :disabled="cleaningOAuth"
+          title="清理未经过你同意授权的 OAuth 动态注册临时客户端（不影响已授权客户端）"
+          @click="handleCleanupOAuth"
+        >
+          <Loader2 v-if="cleaningOAuth" :size="14" class="spin" />
+          <Trash2 v-else :size="14" />
+          <span>{{ cleaningOAuth ? '清理中...' : '清理临时注册' }}</span>
+        </button>
+
+        <button type="button" class="btn btn-primary" @click="openCreateClient">
+          <Plus :size="15" />
+          <span>新建客户端令牌</span>
+        </button>
+      </div>
     </div>
 
     <div class="card">
@@ -1174,33 +1277,89 @@ async function confirmRevoke() {
             </div>
             <div class="mode-list">
               <label
-                v-for="modeKey in (['managed', 'selected', 'all'] as AccessMode[])"
-                :key="modeKey"
                 class="mode-option"
-                :class="{ checked: formModal.mode === modeKey }"
+                :class="{ checked: formModal.mode !== 'all' }"
               >
                 <input
-                  v-model="formModal.mode"
                   type="radio"
                   name="client-access-mode"
-                  :value="modeKey"
+                  value="selected"
+                  :checked="formModal.mode !== 'all'"
+                  @change="selectRulesScope"
                 />
                 <div>
-                  <div class="mode-label">{{ ACCESS_MODE_META[modeKey].label }}</div>
-                  <div class="mode-desc">{{ ACCESS_MODE_META[modeKey].desc }}</div>
+                  <div class="mode-label">按筛选规则指定范围（推荐）</div>
+                  <div class="mode-desc">
+                    自由组合下方规则（满足任一条件即可访问），精准隔离可见邮箱
+                  </div>
+                </div>
+              </label>
+
+              <label
+                class="mode-option"
+                :class="{ checked: formModal.mode === 'all' }"
+              >
+                <input
+                  type="radio"
+                  name="client-access-mode"
+                  value="all"
+                  :checked="formModal.mode === 'all'"
+                  @change="formModal.mode = 'all'"
+                />
+                <div>
+                  <div class="mode-label">全部自建邮箱</div>
+                  <div class="mode-desc">
+                    包含主账号在内的所有自建邮箱（不含第三方外部邮箱）
+                  </div>
                 </div>
               </label>
             </div>
           </div>
 
-          <template
+          <div
             v-if="formModal.permissions.length > 0 && formModal.mode !== 'all'"
+            class="rules-builder"
           >
-            <!-- Group multi-select -->
+            <!-- Active rule summary bar -->
+            <div class="rules-summary-box">
+              <div class="rules-summary-head">
+                <span class="rules-summary-title">已生效筛选规则（满足任意一条即可访问）</span>
+                <button
+                  v-if="activeRuleChips.length > 0"
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  @click="clearAllScopeRules"
+                >
+                  清空全部规则
+                </button>
+              </div>
+              <div v-if="activeRuleChips.length > 0" class="rules-chip-bar">
+                <template v-for="(chip, idx) in activeRuleChips" :key="chip.key">
+                  <span v-if="idx > 0" class="rules-or">或</span>
+                  <span class="badge" :class="chip.tone">{{ chip.label }}</span>
+                </template>
+              </div>
+              <div v-else class="rule-empty">
+                当前未设置规则：请至少开启“包含所有托管邮箱”，或选择分组、前缀、精确邮箱中的任意一项。
+              </div>
+            </div>
+
+            <!-- Rule 1: Managed mailboxes shortcut -->
+            <label class="managed-rule-toggle" :class="{ checked: includeManagedRule }">
+              <input v-model="includeManagedRule" type="checkbox" />
+              <div>
+                <div class="mode-label">规则 1：包含所有 MCP 托管邮箱</div>
+                <div class="mode-desc">
+                  开启后自动涵盖所有通过 MCP 创建的托管地址；若只想授权指定分组或前缀，请取消勾选。
+                </div>
+              </div>
+            </label>
+
+            <!-- Rule 2: Group multi-select -->
             <div class="field">
               <div class="selected-head">
                 <label class="field-label">
-                  按分组多选（已选 {{ formModal.groups.length }} 个，不含主账号）
+                  规则 2：按分组匹配（已选 {{ formModal.groups.length }} 个，不含主账号）
                 </label>
                 <button
                   v-if="formModal.groups.length > 0"
@@ -1249,11 +1408,11 @@ async function confirmRevoke() {
               </div>
             </div>
 
-            <!-- Prefix multi-select -->
+            <!-- Rule 3: Prefix multi-select -->
             <div class="field">
               <div class="selected-head">
                 <label class="field-label">
-                  按前缀多选（已选 {{ formModal.prefixes.length }} 个，匹配开头，不含主账号）
+                  规则 3：按前缀匹配（已选 {{ formModal.prefixes.length }} 个，匹配开头，不含主账号）
                 </label>
                 <div class="picker-tools">
                   <input
@@ -1314,13 +1473,21 @@ async function confirmRevoke() {
               </div>
             </div>
 
-            <!-- Individual accounts picker -->
+            <!-- Rule 4: Individual accounts picker -->
             <div class="field">
               <div class="selected-head">
                 <label class="field-label">
-                  精确勾选自建邮箱（已选 {{ formModal.accounts.length }} 个）
+                  规则 4：精确勾选自建邮箱（已选 {{ formModal.accounts.length }} 个，可含主账号）
                 </label>
                 <div class="picker-tools">
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    :class="{ 'btn-active-filter': formModal.onlyMatchedAccounts }"
+                    @click="formModal.onlyMatchedAccounts = !formModal.onlyMatchedAccounts"
+                  >
+                    {{ formModal.onlyMatchedAccounts ? '显示全部' : '仅看已命中' }}
+                  </button>
                   <button
                     v-if="filteredSelectableAccounts.length > 0"
                     type="button"
@@ -1350,6 +1517,10 @@ async function confirmRevoke() {
                 暂无可选邮箱，可先在「自建邮箱」页面创建。
               </div>
 
+              <div v-else-if="filteredSelectableAccounts.length === 0" class="rule-empty">
+                当前筛选条件下无匹配邮箱。
+              </div>
+
               <div v-else class="account-picker">
                 <label
                   v-for="acc in filteredSelectableAccounts"
@@ -1366,19 +1537,16 @@ async function confirmRevoke() {
                   <span v-else-if="acc.managed" class="badge badge-success">托管</span>
                   <span v-if="acc.group" class="badge">{{ acc.group }}</span>
                   <span
-                    v-if="
-                      !formModal.accounts.includes(acc.id) &&
-                      (accountMatchedByRule(acc) ||
-                        (formModal.mode === 'managed' && acc.managed))
-                    "
+                    v-for="reason in accountMatchReasons(acc).filter((r) => r !== '精确勾选')"
+                    :key="reason"
                     class="badge badge-info"
                   >
-                    规则已命中
+                    {{ reason }}
                   </span>
                 </label>
               </div>
             </div>
-          </template>
+          </div>
         </template>
 
         <!-- TAB 2: External DaMail -->
@@ -1771,6 +1939,85 @@ async function confirmRevoke() {
   gap: 8px;
   flex-wrap: wrap;
   flex-shrink: 0;
+}
+
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rules-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.rules-summary-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.rules-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rules-summary-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.rules-chip-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rules-or {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.managed-rule-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  cursor: pointer;
+}
+
+.managed-rule-toggle.checked {
+  border-color: var(--accent-border);
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-surface));
+}
+
+.managed-rule-toggle input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+
+.btn-active-filter {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
 .modal-form {

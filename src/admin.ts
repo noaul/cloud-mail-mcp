@@ -10,6 +10,7 @@ import {
   getExternalConnectorStatuses,
   handleExternalConfig,
 } from './external-connectors'
+import { cleanupUnapprovedOAuthClients } from './oauth-compat'
 
 import { resolveSites } from './sites'
 export function redirect(location:string,cookie?:string) {
@@ -124,6 +125,10 @@ export async function api(req:Request,db:Store){
       case 'revoke':{
         await db.revokeClient(id())
         result=good();break
+      }
+      case 'oauth/cleanup':{
+        const summary=await cleanupUnapprovedOAuthClients(db.env,{minAgeSeconds:0})
+        result=good(summary);break
       }
       case 'externalList':{
         result=good(await externalList(await db.externalStore(),listExternalAccounts));break
@@ -289,7 +294,7 @@ export async function api(req:Request,db:Store){
     ok=true
     return result
   }finally{
-    if(['keys','keys/update','keys/enable','keys/revoke','clients','clients/update','revoke','externalGrant','externalConfig','externalConnect','settings','signatures','drafts','test'].includes(path))
+    if(['keys','keys/update','keys/enable','keys/revoke','clients','clients/update','revoke','oauth/cleanup','externalGrant','externalConfig','externalConnect','settings','signatures','drafts','test'].includes(path))
       await db.log(admin.name,path==='drafts'?'drafts.'+String(body.action).slice(0,12):path==='externalConfig'?'externalConfig.'+String(body.action).slice(0,12):path,ok)
   }
 }

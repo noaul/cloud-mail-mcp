@@ -9,6 +9,12 @@ import { api,login } from './admin'
 import { rest } from './rest'
 import { consent } from './oauth'
 import { digest, ensure, type Env, gatewayOrigin, Problem, Store } from './store'
+import {
+  cleanupUnapprovedOAuthClients,
+  formatOAuthErrorTool,
+  isAllowedMcpOrigin,
+  normalizeDcrRequest,
+} from './oauth-compat'
 declare const STATIC: Record<string,string>
 
 async function serveMcp(request:Request,env:Env,id:string){
@@ -28,7 +34,7 @@ async function serveMcp(request:Request,env:Env,id:string){
 }
 
 const providers=new Map<string,OAuthProvider<Env>>()
-function getProvider(currentOrigin:string):OAuthProvider<Env>{
+export function getProvider(currentOrigin:string):OAuthProvider<Env>{
   let provider=providers.get(currentOrigin)
   if(provider)return provider
   const currentEndpoint=currentOrigin+'/mcp'
@@ -40,6 +46,7 @@ function getProvider(currentOrigin:string):OAuthProvider<Env>{
       return new Response('Not found',{status:404})
     }},
     authorizeEndpoint:'/oauth/authorize', tokenEndpoint:'/oauth/token',clientRegistrationEndpoint:'/oauth/register',
+    clientIdMetadataDocumentEnabled:true,
     scopesSupported:['mail','offline_access'],requiredScopes:['mail'],
     resourceMetadata:{resource:currentEndpoint,authorization_servers:[currentOrigin]},
     resolveExternalToken:async({env,token})=>{
@@ -50,6 +57,29 @@ function getProvider(currentOrigin:string):OAuthProvider<Env>{
   })
   providers.set(currentOrigin,provider)
   return provider
+}
+async function logOAuthFailure(
+  env:Env,
+  endpoint:'register'|'token',
+  res:Response,
+  keys?:string[],
+){
+  try{
+    let code='error'
+    let reason:string|undefined
+    if(res.headers.get('content-type')?.includes('application/json')){
+      const data=await res.clone().json().catch(()=>null) as {error?:unknown,error_description?:unknown}|null
+      if(typeof data?.error==='string' && data.error)code=data.error
+      if(typeof data?.error_description==='string' && data.error_description){
+        const field=data.error_description.match(/(?:Invalid|Unsupported|Missing)\s+([a-zA-Z0-9_#-]+)/i)?.[1]
+        reason=field ? `bad_${field}` : data.error_description.slice(0,36)
+      }
+    }
+    const tool=formatOAuthErrorTool(endpoint,res.status,code,reason,keys)
+    await new Store(env).log('OAuth',tool,false)
+  }catch{
+    // best-effort diagnostic logging
+  }
 }
 async function route(req:Request,env:Env,ctx:ExecutionContext){
   const currentOrigin=gatewayOrigin(env)
@@ -72,9 +102,20 @@ async function route(req:Request,env:Env,ctx:ExecutionContext){
     url.pathname+='/mcp'
     return provider.fetch(new Request(url,req),env,ctx)
   }
+  if(path==='/oauth/register' && req.method==='POST'){
+    const {request:normalized,keys}=await normalizeDcrRequest(req)
+    const res=await provider.fetch(normalized,env,ctx)
+    if(res.status>=400)await logOAuthFailure(env,'register',res,keys)
+    return res
+  }
+  if(path==='/oauth/token' && req.method==='POST'){
+    const res=await provider.fetch(req,env,ctx)
+    if(res.status>=400)await logOAuthFailure(env,'token',res)
+    return res
+  }
   if(path==='/mcp'){
     const from=req.headers.get('Origin')
-    ensure(!from||[currentOrigin,'https://chatgpt.com','https://gemini.google.com'].includes(from),'来源不允许',403)
+    ensure(isAllowedMcpOrigin(from,currentOrigin,env.MCP_ALLOWED_ORIGINS),'来源不允许',403)
   }
   return provider.fetch(req,env,ctx)
 }
@@ -97,5 +138,14 @@ export default {
     out.headers.set('X-Frame-Options','DENY')
     return out
   },
-  async scheduled(_event:ScheduledController,env:Env){await new Store(env).clean()}
+  async scheduled(_event:ScheduledController,env:Env){
+    await new Store(env).clean()
+    try{
+      const provider=getProvider(gatewayOrigin(env))
+      await provider.purgeExpiredData(env)
+      await cleanupUnapprovedOAuthClients(env,{minAgeSeconds:3600})
+    }catch(e){
+      console.error('OAuth scheduled cleanup failed',e instanceof Error?e.name:'internal')
+    }
+  }
 }

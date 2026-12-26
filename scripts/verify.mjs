@@ -254,7 +254,26 @@ try{
   assert.deepEqual(oauthInboxes.map(a=>a.id).sort(),[3,4])
   const oauthExt=JSON.parse((await mcp(data.access_token,'tools/call',{name:'external_inbox_list',arguments:{}})).result.content[0].text)
   assert.deepEqual(oauthExt.accounts.map(a=>a.id),['cn:1'])
-  console.log('PASS OAuth discovery, DCR, consent with mailbox/group/prefix/external selection, PKCE exchange, MCP authentication')
+  // Verify tolerant DCR (null/empty optional fields + extra response_types), expanded /mcp Origin allowlist, failure logging, and unapproved DCR cleanup
+  const quirkyReg=await call('/oauth/register',{client_name:'Muse',redirect_uris:['https://agent.meta.ai/api/hatch/oauth/callback'],grant_types:['authorization_code','refresh_token'],response_types:['code','token'],token_endpoint_auth_method:'none',logo_uri:null,client_uri:'',contacts:['']})
+  assert.equal(quirkyReg.status,201,await quirkyReg.clone().text())
+  const badReg=await call('/oauth/register',{client_name:'BadClient'})
+  assert.equal(badReg.status,400)
+  const metaMcp=await call('/mcp',{jsonrpc:'2.0',id:1,method:'tools/list',params:{}},{Origin:'https://agent.meta.ai',Authorization:'Bearer '+data.access_token,Accept:'application/json, text/event-stream'})
+  assert.equal(metaMcp.status,200)
+  const badOriginMcp=await call('/mcp',{jsonrpc:'2.0',id:1,method:'tools/list',params:{}},{Origin:'https://evil.example',Authorization:'Bearer '+data.access_token,Accept:'application/json, text/event-stream'})
+  assert.equal(badOriginMcp.status,403)
+  const auth2=await call('/admin/login')
+  const stAuth2=new URL(auth2.headers.get('location')).searchParams.get('state')
+  cookie=auth2.headers.get('set-cookie').split(';')[0]
+  const cb2=await call('/admin/callback','ticket='+stAuth2,{Origin:'https://mail.example.org','Content-Type':'application/x-www-form-urlencoded'})
+  cookie=cb2.headers.get('set-cookie').split(';')[0]
+  const cleanupRes=await json('/api/oauth/cleanup',{})
+  assert.equal(cleanupRes.removedClients,1)
+  assert.equal(cleanupRes.keptClients,1)
+  const logsAfter=(await json('/api/state')).logs
+  assert.ok(logsAfter.some(l=>l.client==='OAuth' && l.tool.startsWith('oauth.register:400:') && !l.ok),'Expected OAuth registration failure diagnostic log')
+  console.log('PASS OAuth discovery, DCR normalization, agent Origins, error diagnostics, unapproved DCR cleanup, consent & PKCE')
 }finally{await mf.dispose()}
 
 // Verify runtime origin overrides (Deploy to Cloudflare / Wrangler mode) without DaMail keys

@@ -149,6 +149,19 @@ export function postRevokeClient(id: string): Promise<{ ok: boolean }> {
   })
 }
 
+export interface OAuthCleanupResponse {
+  ok: boolean
+  removedClients: number
+  keptClients: number
+}
+
+export function postOAuthCleanup(): Promise<OAuthCleanupResponse> {
+  return requestJson<OAuthCleanupResponse>('/api/oauth/cleanup', {
+    method: 'POST',
+    body: JSON.stringify({})
+  })
+}
+
 export interface CreateInboxPayload {
   prefix?: string
   domain?: string

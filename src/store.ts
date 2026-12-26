@@ -16,6 +16,7 @@ export interface Env extends SiteEnv {
   MAIL: { call(action: string, args: Record<string,unknown>): Promise<any> }
   DAMAIL_CN_KEY?: string
   DAMAIL_GLOBAL_KEY?: string
+  MCP_ALLOWED_ORIGINS?: string
 }
 export const permissions = ['read','create','send','manage','attachment','delete'] as const
 export const prefixRuleSchema = z.string().trim().toLowerCase().min(1).max(64).regex(/^[a-z0-9_.-]+$/)

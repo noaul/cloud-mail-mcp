@@ -202,8 +202,14 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
     .mode-item input{margin-top:3px}
     .mode-item strong{display:block;font-size:13px;font-weight:600}
     .mode-item span{display:block;font-size:12px;color:var(--muted)}
-    .scope-panel{display:flex;flex-direction:column;gap:10px;padding-top:4px;border-top:1px dashed var(--border)}
+    .scope-panel{display:flex;flex-direction:column;gap:10px;padding:10px;border-radius:10px;background:var(--surface);border:1px solid var(--border)}
     .scope-panel[hidden]{display:none}
+    .rule-bar{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:8px 10px;border-radius:8px;background:var(--subtle);border:1px solid var(--border);font-size:12px;color:var(--sec)}
+    .rule-toggle{display:flex;align-items:flex-start;gap:9px;padding:8px 10px;border-radius:9px;border:1px solid var(--border);background:var(--subtle)}
+    .rule-toggle:has(input:checked){border-color:var(--accent-border);background:var(--accent-soft)}
+    .rule-toggle input{margin-top:3px}
+    .rule-toggle strong{display:block;font-size:12.5px;font-weight:600}
+    .rule-toggle span{display:block;font-size:11.5px;color:var(--muted)}
     .chip-grid{display:flex;flex-wrap:wrap;gap:6px;max-height:110px;overflow-y:auto}
     .chip{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;background:var(--surface);border:1px solid var(--border);font-size:12.5px}
     .chip:has(input:checked){border-color:var(--accent-border);background:var(--accent-soft)}
@@ -259,17 +265,18 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
     <div class="section">
       <div class="sec-head"><span class="sec-title">自建邮箱授权范围</span><span class="sec-meta" data-scope-summary></span></div>
       <div class="modes">
-        <label class="mode-item"><input type="radio" name="mode" value="managed" checked><div><strong>托管邮箱与额外规则（默认）</strong><span>可访问 MCP 创建的托管地址，并叠加下方勾选的分组、前缀或邮箱</span></div></label>
-        <label class="mode-item"><input type="radio" name="mode" value="selected"><div><strong>仅指定范围</strong><span>仅可访问下方勾选的分组、前缀、邮箱及该客户端新建的地址</span></div></label>
+        <label class="mode-item"><input type="radio" name="mode" value="selected" checked><div><strong>按筛选规则指定范围（推荐）</strong><span>自由组合下方规则（满足任一条件即可访问），精准隔离可见邮箱</span></div></label>
         <label class="mode-item"><input type="radio" name="mode" value="all"><div><strong>全部自建邮箱</strong><span>包含主账号在内的所有自建邮箱（不含第三方外部邮箱）</span></div></label>
       </div>
       <div class="scope-panel" data-scope-panel>
-        <div class="sub-label">按分组多选（动态匹配非主自建邮箱）</div>
+        <div class="rule-bar" data-rule-bar>生效规则：包含所有 MCP 托管邮箱</div>
+        <label class="rule-toggle"><input type="checkbox" name="includeManaged" value="1" checked><div><strong>规则 1：包含所有 MCP 托管邮箱</strong><span>开启后自动涵盖所有通过 MCP 创建的托管地址；若只想授权特定分组或前缀，请取消勾选</span></div></label>
+        <div class="sub-label">规则 2：按分组匹配（动态匹配非主自建邮箱）</div>
         <div class="chip-grid">${groupChipsHtml}</div>
-        <div class="sub-label">按前缀多选（匹配以该前缀开头的非主自建邮箱）</div>
+        <div class="sub-label">规则 3：按前缀匹配（匹配以该前缀开头的非主自建邮箱）</div>
         <div class="chip-grid">${prefixChipsHtml}</div>
         <input class="text-input mono" type="text" name="customPrefixes" data-custom-prefixes placeholder="手动输入额外开头前缀（逗号或空格分隔，如 vip, team_）" autocomplete="off">
-        <div class="sub-label">精确勾选自建邮箱</div>
+        <div class="sub-label">规则 4：精确勾选自建邮箱（可包含主账号）</div>
         <div class="acc-toolbar">
           <input class="text-input" type="search" data-acc-search placeholder="搜索邮箱、名称或分组...">
           <button type="button" class="mini-btn" data-select-visible>全选可见</button>
@@ -278,7 +285,7 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
         <div class="acc-list">${accountRowsHtml}</div>
       </div>
     </div>
-    <p class="hint">分组和前缀随邮箱变化自动匹配，排除主账号。授权主账号需精确勾选或选择「全部自建邮箱」。</p>`}
+    <p class="hint">筛选规则之间为「或（并集）」关系；分组与前缀自动排除主账号，需授权主账号请在规则 4 精确勾选或选择「全部自建邮箱」。</p>`}
     ${extSectionHtml}
     <p class="hint">本次授权不会替换旧授权。请在管理台「客户端授权」中调整或吊销旧授权。</p>
     <div class="actions"><button name="decision" value="approve" ${loadedAccounts === null && !extList.accounts.length ? 'disabled' : ''}>确认授权</button> <button name="decision" value="deny">拒绝</button></div></form>
@@ -288,17 +295,28 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
       const form=document.querySelector('form');if(!form)return;
       const panel=form.querySelector('[data-scope-panel]');
       const summary=form.querySelector('[data-scope-summary]');
+      const ruleBar=form.querySelector('[data-rule-bar]');
+      const includeManaged=form.querySelector('input[name="includeManaged"]');
       const search=form.querySelector('[data-acc-search]');
       const customPrefixInput=form.querySelector('[data-custom-prefixes]');
       const rows=[...form.querySelectorAll('[data-acc-row]')];
-      const getMode=()=>form.querySelector('input[name="mode"]:checked')?.value||'managed';
+      const getMode=()=>form.querySelector('input[name="mode"]:checked')?.value||'selected';
       const parseCustomPrefixes=()=>(customPrefixInput?.value||'').split(/[\\s,，;；]+/).map(s=>s.trim().toLowerCase()).filter(Boolean);
       function update(){
         const mode=getMode();
+        const managedOn=mode!=='all' && !!includeManaged?.checked;
         if(panel)panel.hidden=mode==='all';
         const groups=new Set([...form.querySelectorAll('input[name="group"]:checked')].map(el=>el.value));
         const prefixes=[...new Set([...[...form.querySelectorAll('input[name="prefix"]:checked')].map(el=>el.value.toLowerCase()),...parseCustomPrefixes()])];
         const checkedAccounts=new Set([...form.querySelectorAll('input[name="account"]:checked')].map(el=>el.value));
+        if(ruleBar){
+          const parts=[];
+          if(managedOn)parts.push('所有 MCP 托管邮箱');
+          for(const g of groups)parts.push('分组:'+g);
+          for(const p of prefixes)parts.push('前缀:'+p+'*');
+          if(checkedAccounts.size)parts.push('指定 '+checkedAccounts.size+' 个邮箱');
+          ruleBar.textContent=parts.length ? '生效规则（满足任一）：'+parts.join(' 或 ') : '尚未选择规则：请勾选上方托管开关或任一分组 / 前缀 / 邮箱';
+        }
         let matched=0;
         for(const row of rows){
           const primary=row.dataset.primary==='1';
@@ -306,12 +324,20 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
           const grp=row.dataset.group||'';
           const pre=row.dataset.prefix||'';
           const direct=checkedAccounts.has(row.dataset.id||'');
-          const byRule=!primary && ((grp && groups.has(grp)) || prefixes.some(p=>pre.startsWith(p)));
-          const byMode=mode==='all' || (mode==='managed' && managed);
-          const hit=byMode || byRule || direct;
+          const hitGroup=!primary && !!grp && groups.has(grp);
+          const hitPrefix=!primary && prefixes.some(p=>pre.startsWith(p));
+          const hitManaged=managedOn && managed;
+          const hit=mode==='all' || hitManaged || hitGroup || hitPrefix || direct;
           if(hit)matched++;
           const badge=row.querySelector('[data-hit-badge]');
-          if(badge)badge.hidden=!(byRule || (mode==='managed' && managed)) || direct;
+          if(badge){
+            const reasons=[];
+            if(hitManaged)reasons.push('托管命中');
+            if(hitGroup)reasons.push('分组命中');
+            if(hitPrefix)reasons.push('前缀命中');
+            badge.textContent=reasons.join('·')||'规则命中';
+            badge.hidden=direct || reasons.length===0;
+          }
         }
         if(summary){
           summary.textContent=rows.length ? '当前命中 '+matched+' / '+rows.length+' 个自建邮箱' : '';
@@ -384,7 +410,9 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
   }
 
   const rawMode = String(form.get('mode') || 'managed')
-  const mode = modeSchema.parse(rawMode)
+  const parsedMode = modeSchema.parse(rawMode)
+  const includeManaged = form.get('includeManaged') === '1'
+  const mode = parsedMode === 'selected' && includeManaged ? 'managed' : parsedMode
 
   const effectiveMode = grants.length === 0 ? 'selected' : mode
   const scoped = grants.length > 0 && effectiveMode !== 'all'

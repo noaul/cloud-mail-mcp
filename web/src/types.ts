@@ -258,14 +258,14 @@ export const ACCESS_MODE_META: Record<
   { label: string; short: string; desc: string }
 > = {
   managed: {
-    label: '托管邮箱与额外规则',
-    short: '托管邮箱',
-    desc: '可访问 MCP 创建的邮箱，并叠加下方勾选的分组、前缀或具体邮箱'
+    label: '按筛选规则（含托管邮箱）',
+    short: '规则·含托管',
+    desc: '满足下方任一规则即可访问（已开启“包含所有托管邮箱”）'
   },
   selected: {
-    label: '仅指定范围',
-    short: '指定范围',
-    desc: '仅可访问下方勾选的分组、前缀、具体邮箱及该客户端新建的地址'
+    label: '按筛选规则指定范围',
+    short: '按筛选规则',
+    desc: '仅满足下方勾选的分组、前缀、精确邮箱或该客户端新建的地址'
   },
   all: {
     label: '全部自建邮箱',
