@@ -1,6 +1,10 @@
 # Mail Hub MCP
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/noaul/Mail-Hub-MCP)
+
 在 Cloudflare Workers 上为自建域名邮箱（[Cloud Mail](https://github.com/maillab/cloud-mail)）和第三方聚合邮箱（[DaMail](https://github.com/gopkg-dev/damail)）提供统一的远程 MCP 网关、管理台与 REST API。管理员可以按客户端精细分配邮箱范围与操作权限；需要脚本自动建箱或提取验证码时，可单独签发隔离的 REST API 密钥。
+
+> **一键部署前提**：需先在同一 Cloudflare 账号内部署带 `MailMcpBridge` 入口与 `/mcp-connect` 交接页的 `cloud-mail` Worker（参见 [`noaul/cloud-mail`](https://github.com/noaul/cloud-mail)）。第三方邮箱聚合（DaMail）与发信中继均为**可选组件**，不配置也可直接部署运行。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/mail-hub-dark.png">
@@ -166,16 +170,52 @@ node scripts/verify.mjs
 
 可选的 `python scripts/ui_test.py` 使用 Python Playwright 和 Chromium 检查手机与桌面布局、客户端授权及草稿操作。可通过 `MCP_TEST_BROWSER` 指定 Chromium 路径。
 
-## 更新已部署的 Worker
+## 部署到 Cloudflare Workers
 
-本仓库包含网关和管理台。部署脚本用于更新**已有单一活动版本**的 `cloud-mail-mcp`，首次部署需先准备基础设施。
+本项目打包为单个 Cloudflare Worker（内置 Vue 3 管理台与 `/docs`），依赖 Cloudflare Workers 原生能力（D1、KV、Workers AI、Cron 与 `MAIL` Service Binding）。
 
-- 主邮箱 Worker `cloud-mail` 需要提供 `MailMcpBridge` 命名入口和 `/mcp-connect` 登录交接页。网关通过 `MAIL` 服务绑定调用它，无需直连主邮箱数据库。
-- 网关、主邮箱和两个 DaMail 站点在同一域名下分别使用 `mails`、`mail`、`damail` 和 `dmails` 子域名。核对回调地址及上游归属后再部署。
-- 在受保护的发布环境中设置 `CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN` 和 `MAIL_MCP_ZONE_ID`。脚本从指定区域读取唯一匹配的网关域名，也可以用 `MAIL_MCP_HOSTNAME` 指定。普通本地构建使用 `example.org`。
-- 当前发布脚本要求两套 DaMail 密钥，可继承现有 Worker Secrets 或通过 `DAMAIL_CN_KEY` 和 `DAMAIL_GLOBAL_KEY` 注入。请勿将密钥、真实邮箱、生产截图或配置文件提交到 Git。
+### 前置条件与可选组件
 
-通过上述验证后，在发布环境运行 `node scripts/deploy.mjs`。脚本记录原版本，创建或复用独立 D1 和 OAuth KV，依次执行迁移，绑定 Workers AI 和主邮箱服务，更新定时任务并关闭公开预览。发布验证会临时创建授权，检查工具、地址隔离和撤销结果。提供第三方密钥时还会按账号执行随机查询。验证不创建真实邮箱，也不发送或删除邮件。
+- **必须前置条件**：同一 Cloudflare 账号内需先部署 `cloud-mail` Worker，并提供 `MailMcpBridge` 命名入口和 `/mcp-connect` 登录交接页（参见 [`noaul/cloud-mail`](https://github.com/noaul/cloud-mail)）。网关通过 `MAIL` Service Binding 调用主邮箱，无需直连其数据库。
+- **第三方邮箱（DaMail）完全可选**：不使用第三方邮箱聚合时，留空 `DAMAIL_CN_ORIGIN` / `DAMAIL_GLOBAL_ORIGIN` 且不配置 `DAMAIL_CN_KEY` / `DAMAIL_GLOBAL_KEY` 即可正常部署与运行；只接国内或只接海外单台同样支持。
+- **发信通道完全可选**：网关本身不依赖任何发信中继、SMTP 或 Resend；仅配置 `cloud-mail` 的 Cloudflare Email Routing 收信即可作为纯建箱、收信与验证码提取平台使用（不对客户端授予 `send` 权限即可）。
+
+### 方式一：一键部署到 Cloudflare（推荐）
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/noaul/Mail-Hub-MCP)
+
+1. 确保当前 Cloudflare 账号中已存在名为 `cloud-mail` 且暴露 `MailMcpBridge` 入口的 Worker（若 Worker 名称不同，克隆仓库后修改 `wrangler.jsonc` 中的 `services[0].service`）。
+2. 点击上方 **Deploy to Cloudflare** 按钮。Cloudflare 会克隆本仓库到你的 Git 账号，按 [wrangler.jsonc](wrangler.jsonc) 自动创建 D1（`DB`）与 KV（`OAUTH_KV`），并配置 `AI`、`MAIL` Service Binding 与每日 `03:15 UTC` 定时任务。
+3. 在部署配置页填写环境变量（均须为不含路径与末尾斜杠的 `https://` Origin）：
+   - `GATEWAY_ORIGIN`：本网关的公网访问地址（例如自定义域名 `https://mails.example.org`，或先填 Workers 分配的 `https://<worker>.<subdomain>.workers.dev`）。
+   - `MAIL_ORIGIN`：已部署 `cloud-mail` 的公网访问地址（例如 `https://mail.example.org`），用于 `/mcp-connect` 主账号登录交接。
+   - `DAMAIL_CN_ORIGIN` / `DAMAIL_GLOBAL_ORIGIN`（可选）：国内/海外 DaMail 实例地址，不接入 DaMail 时保持为空即可。
+4. Cloudflare Workers Builds 会自动运行 `npm run build`（自动安装 `web/` 依赖并打包 `dist/worker.mjs`）和 `npm run deploy`（按绑定名执行 `wrangler d1 migrations apply DB --remote` 并上传 Worker）。
+5. **部署后建议**：
+   - 为网关绑定自定义域名（并在 `GATEWAY_ORIGIN` 中保持一致），关闭 `workers.dev` 公开预览。
+   - 若需接入第三方邮箱（DaMail），再在 Worker 的 **Settings → Variables and Secrets** 中按需添加 Secret：`DAMAIL_CN_KEY` 和/或 `DAMAIL_GLOBAL_KEY`，并填写对应的 `DAMAIL_CN_ORIGIN` / `DAMAIL_GLOBAL_ORIGIN`。
+
+### 方式二：本地 Wrangler CLI 部署
+
+```bash
+npm ci
+npm run build
+# 编辑 wrangler.jsonc 中的 vars、D1/KV ID 与 services（如需要）
+npm run deploy
+# 可选：接入 DaMail 时按需写入密钥
+npx wrangler secret put DAMAIL_CN_KEY
+npx wrangler secret put DAMAIL_GLOBAL_KEY
+```
+
+### 方式三：受控 CI / API 部署脚本（`scripts/deploy.mjs`）
+
+适合在 GitHub Actions 或受控发布环境中直接通过 Cloudflare REST API 完成**首次部署或增量更新**（无需手动维护 `database_id` / `kv` ID），并在发布后自动运行只读冒烟测试（`scripts/smoke.mjs`）。
+
+- 必需环境变量：`CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN`、`MAIL_MCP_ZONE_ID`。
+- 域名与站点配置：默认从指定区域读取唯一匹配的 `mails.<zone>` 域名，也可用 `MAIL_MCP_HOSTNAME` 指定；非 `mails.*` 自定义主机名时需同时提供 `MAIL_ORIGIN`。同样支持通过 `MAIL_ZONE`、`GATEWAY_ORIGIN`、`MAIL_ORIGIN`、`DAMAIL_CN_ORIGIN`、`DAMAIL_GLOBAL_ORIGIN` 覆盖默认子域，以及通过 `MAIL_SERVICE_NAME` 指定主邮箱 Worker 名（默认 `cloud-mail`）。
+- DaMail 密钥可选：通过 `DAMAIL_CN_KEY` 和/或 `DAMAIL_GLOBAL_KEY` 注入；增量更新已有 Worker 时若未传入会自动继承现存 Secret，两者均未配置时以纯自建邮箱模式部署。请勿将密钥、真实邮箱、生产截图或配置文件提交到 Git。
+
+通过本地验证后运行 `node scripts/deploy.mjs`。脚本会自动记录回滚版本（更新已有 Worker 时），创建或复用独立 D1 和 OAuth KV，依次执行迁移，绑定 Workers AI 和主邮箱服务，更新定时任务，关闭 `workers.dev` 预览，并在绑定自定义域名后执行只读发布验证（不创建真实邮箱，也不发送或删除邮件）。
 
 ### 隐私与恢复
 

@@ -6,8 +6,7 @@ import { keyAdmin, listKeys } from './keys'
 import { listExternalAccounts } from './damail'
 import { externalGrant, externalList } from './external-grants'
 
-import { sites } from './sites'
-const mailOrigin=sites.mail
+import { resolveSites } from './sites'
 export function redirect(location:string,cookie?:string) {
   const headers=new Headers({location})
   if(cookie)headers.set('Set-Cookie',cookie)
@@ -19,8 +18,8 @@ function cookie(name:string,value:string,age:number) {
 function getCookie(req:Request,name:string) {
   return req.headers.get('Cookie')?.split(';').map(p=>p.trim()).find(p=>p.startsWith('__Host-'+name+'='))?.split('=')[1]??''
 }
-export function sameOrigin(req:Request){
-  ensure(req.headers.get('Origin')===origin,'来源不允许',403)
+export function sameOrigin(req:Request,expectedOrigin=origin){
+  ensure(req.headers.get('Origin')===expectedOrigin,'来源不允许',403)
 }
 export async function logged(req:Request,db:Store) {
   const token=getCookie(req,'session')
@@ -34,11 +33,12 @@ async function session(db:Store,dest?:string){
   return Response.json({ok:true},{headers:{'Set-Cookie':auth}})
 }
 export async function login(req:Request,db:Store){
+  const { gateway: currentOrigin, mail: mailOrigin }=resolveSites(db.env)
   const url=new URL(req.url)
   if(url.pathname==='/admin/login'&&req.method==='GET'){
-    const target=new URL(url.searchParams.get('return')||'/',origin)
-    const dest=target.href===origin+'/#/api' ? '/#/api' :
-      target.origin===origin&&target.pathname==='/oauth/authorize'?target.pathname+target.search:'/'
+    const target=new URL(url.searchParams.get('return')||'/',currentOrigin)
+    const dest=target.href===currentOrigin+'/#/api' ? '/#/api' :
+      target.origin===currentOrigin&&target.pathname==='/oauth/authorize'?target.pathname+target.search:'/'
     const secret=random(),state=await digest(secret)
     await db.stmt("INSERT INTO sessions VALUES(?,'state',?,?)",state,dest,Date.now()+300000).run()
     return redirect(mailOrigin+'/mcp-connect?state='+state,cookie('login',secret,300))
@@ -69,7 +69,7 @@ export async function api(req:Request,db:Store){
     return Response.json(await externalList(db,listExternalAccounts))
   }
   ensure(req.method==='POST','不支持的操作',405)
-  sameOrigin(req)
+  sameOrigin(req,resolveSites(db.env).gateway)
   ensure(req.headers.get('Content-Type')?.split(';')[0]==='application/json','请使用 JSON',415)
   const body=z.record(z.unknown()).parse(await req.json())
   if(path==='login'){

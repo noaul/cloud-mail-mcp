@@ -3,6 +3,7 @@ import { z } from 'zod/v3'
 import {
   emailPrefix,
   ensure,
+  gatewayOrigin,
   groupRuleSchema,
   permissions,
   policySchema,
@@ -343,7 +344,7 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
   }
 
   ensure(req.method === 'POST', '方法错误', 405)
-  sameOrigin(req)
+  sameOrigin(req, gatewayOrigin(db.env))
   const form = await req.formData()
   const handle = String(form.get('handle') ?? '')
   if (form.get('decision') !== 'approve') {

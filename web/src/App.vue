@@ -127,7 +127,8 @@ function normalizeState(raw: AppState): AppState {
       created: Number(raw.stats?.created ?? 0),
       sent: Number(raw.stats?.sent ?? 0)
     },
-    endpoint: raw.endpoint || location.origin + '/mcp'
+    endpoint: raw.endpoint || location.origin + '/mcp',
+    portals: raw.portals
   }
 }
 

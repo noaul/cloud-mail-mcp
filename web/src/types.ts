@@ -118,6 +118,10 @@ export interface AppState {
   logs: LogEntry[]
   stats: Stats
   endpoint: string
+  portals?: {
+    cn?: string
+    global?: string
+  }
 }
 
 export type NavTab =

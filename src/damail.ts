@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod/v3";
 import { formatFields, loadSignature, mailBody, type BodyInput } from "./mail-body";
-import { sites } from "./sites";
+import { resolveSites } from "./sites";
 import { recognize } from "./codes";
 import { digest, type Client, type Env } from "./store";
 
@@ -20,10 +20,6 @@ export type ExternalAccountSummary = {
 type InstanceId = "cn" | "global";
 type ExternalPermission = "read" | "attachment" | "manage" | "draft";
 
-const INSTANCES: Record<InstanceId, string> = {
-  cn: sites.cn,
-  global: sites.global,
-};
 const INSTANCE_IDS: readonly InstanceId[] = ["cn", "global"];
 const EXTERNAL_PERMISSIONS: readonly ExternalPermission[] = ["read", "attachment", "manage", "draft"];
 const MAX_INT32 = 2_147_483_647;
@@ -93,14 +89,18 @@ function instanceKey(env: Env, instance: InstanceId): string | null {
   return trimmed ? trimmed : null;
 }
 
-function buildDaMailUrl(instance: InstanceId, path: string, query?: Record<string, string | undefined>): string {
-  if (!Object.prototype.hasOwnProperty.call(INSTANCES, instance)) {
+function instanceOrigin(env: Env, instance: InstanceId): string {
+  if (instance !== "cn" && instance !== "global") {
     throw new Error("不支持的外部实例");
   }
+  return resolveSites(env)[instance];
+}
+
+function buildDaMailUrl(env: Env, instance: InstanceId, path: string, query?: Record<string, string | undefined>): string {
+  const base = instanceOrigin(env, instance);
   if (!path.startsWith("/api/v1/") || /[\x00-\x1f\x7f\\?#\s@]/.test(path) || path.includes("..")) {
     throw new Error("无效的上游请求路径");
   }
-  const base = INSTANCES[instance];
   const url = new URL(path, base);
   if (url.protocol !== "https:" || url.origin !== base || !url.pathname.startsWith("/api/v1/")) {
     throw new Error("拒绝非法的上游主机或协议");
@@ -143,7 +143,8 @@ async function fetchDaMail(
 ): Promise<Response> {
   const key = instanceKey(env, instance);
   if (!key) throw new Error(`外部实例 ${instance} 未配置`);
-  const url = buildDaMailUrl(instance, path, opts.query);
+  const expectedOrigin = instanceOrigin(env, instance);
+  const url = buildDaMailUrl(env, instance, path, opts.query);
   const headers: Record<string, string> = {
     Authorization: `Bearer ${key}`,
     Accept: "application/json, application/octet-stream",
@@ -184,7 +185,7 @@ async function fetchDaMail(
     } catch {
       throw new Error(`外部实例 ${instance} 响应地址无效`);
     }
-    if (finalUrl.protocol !== "https:" || finalUrl.origin !== INSTANCES[instance]) {
+    if (finalUrl.protocol !== "https:" || finalUrl.origin !== expectedOrigin) {
       throw new Error(`外部实例 ${instance} 响应跳转到非法主机，已拒绝`);
     }
   }

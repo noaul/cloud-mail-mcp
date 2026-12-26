@@ -2,10 +2,12 @@ import { z } from 'zod/v3'
 import type { MailContext, DraftPatch } from './mail'
 import { bodySchema, editBody, loadSignature, mailBody, type Editor } from './mail-body'
 import { modes, problem } from './prefix'
-import { sites } from './sites'
+import { resolveSites, sites, type SiteEnv } from './sites'
 export const origin = sites.gateway
 export const endpoint = origin + '/mcp'
-export interface Env {
+export function gatewayOrigin(env?: SiteEnv) { return resolveSites(env).gateway }
+export function gatewayEndpoint(env?: SiteEnv) { return gatewayOrigin(env) + '/mcp' }
+export interface Env extends SiteEnv {
   AI?: Ai
   DB: D1Database
   OAUTH_KV: KVNamespace
@@ -348,7 +350,8 @@ export class Store {
       entries.push({id:row.source,name:row.display})
       callers.set(row.accountId,entries)
     }
-    return {settings:s,endpoint,domains,accounts:addresses.map((a:any)=>({...a,...describeBox(boxes.get(a.id),a.primary),callers:callers.get(a.id)??[]})),
+    const envSites=resolveSites(this.env)
+    return {settings:s,endpoint:envSites.gateway+'/mcp',portals:{cn:envSites.cn,global:envSites.global},domains,accounts:addresses.map((a:any)=>({...a,...describeBox(boxes.get(a.id),a.primary),callers:callers.get(a.id)??[]})),
       clients:clients.results.map(client),drafts:drafts.results.map(unpack),logs:logs.results.map(l=>({...l,ok:!!l.ok})),stats}
   }
   async clean(){

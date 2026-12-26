@@ -1,0 +1,41 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cloud-mail-mcp",
+  "main": "dist/worker.mjs",
+  "no_bundle": true,
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "vars": {
+    "GATEWAY_ORIGIN": "https://mails.example.org",
+    "MAIL_ORIGIN": "https://mail.example.org",
+    "DAMAIL_CN_ORIGIN": "",
+    "DAMAIL_GLOBAL_ORIGIN": ""
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cloud-mail-mcp-db",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "OAUTH_KV",
+      "id": "00000000000000000000000000000000"
+    }
+  ],
+  "ai": {
+    "binding": "AI"
+  },
+  "services": [
+    {
+      "binding": "MAIL",
+      "service": "cloud-mail",
+      "entrypoint": "MailMcpBridge"
+    }
+  ],
+  "triggers": {
+    "crons": ["15 3 * * *"]
+  }
+}

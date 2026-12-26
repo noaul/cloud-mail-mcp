@@ -44,13 +44,13 @@ const emit = defineEmits<{
 const toast = useToast()
 
 import { serviceSites } from '../../../src/sites'
-const portals = serviceSites(location.hostname.split('.').slice(1).join('.'))
-const PORTALS = [
+const fallbackPortals = serviceSites(location.hostname.split('.').slice(1).join('.'))
+const PORTALS = computed(() => [
   {
     key: 'cn',
     region: '国内',
     name: '国内邮箱后台',
-    url: portals.cn,
+    url: props.state.portals?.cn || fallbackPortals.cn,
     desc: '接入 QQ / Foxmail / 163，审批待发草稿',
     badgeClass: 'badge-info'
   },
@@ -58,11 +58,11 @@ const PORTALS = [
     key: 'global',
     region: '国外',
     name: '国外邮箱后台',
-    url: portals.global,
+    url: props.state.portals?.global || fallbackPortals.global,
     desc: '接入 Gmail / Outlook，审批待发草稿',
     badgeClass: 'badge-accent'
   }
-] as const
+] as const)
 
 const VALID_EXTERNAL_PERMS = new Set<string>(
   EXTERNAL_PERMISSION_LIST.map((item) => item.key)

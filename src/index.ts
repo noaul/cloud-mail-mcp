@@ -8,7 +8,7 @@ import { registerClientExternalTools } from './external-grants'
 import { api,login } from './admin'
 import { rest } from './rest'
 import { consent } from './oauth'
-import { digest, endpoint, ensure, type Env, origin, Problem, Store } from './store'
+import { digest, ensure, type Env, gatewayOrigin, Problem, Store } from './store'
 declare const STATIC: Record<string,string>
 
 async function serveMcp(request:Request,env:Env,id:string){
@@ -27,25 +27,34 @@ async function serveMcp(request:Request,env:Env,id:string){
   finally{await server.close()}
 }
 
-const provider:OAuthProvider<Env>=new OAuthProvider<Env>({
-  apiRoute:'/mcp',
-  apiHandler:{fetch:async(req,env,ctx)=>serveMcp(req,env,(ctx.props as {id:string}).id)},
-  defaultHandler:{fetch:async(req,env)=>{
-    if(new URL(req.url).pathname==='/oauth/authorize')return consent(req,new Store(env),env.OAUTH_PROVIDER)
-    return new Response('Not found',{status:404})
-  }},
-  authorizeEndpoint:'/oauth/authorize', tokenEndpoint:'/oauth/token',clientRegistrationEndpoint:'/oauth/register',
-  scopesSupported:['mail','offline_access'],requiredScopes:['mail'],
-  resourceMetadata:{resource:endpoint,authorization_servers:[origin]},
-  resolveExternalToken:async({env,token})=>{
-    if(!/^cm_[a-f0-9]{64}$/.test(token))return null
-    const id=await new Store(env).stmt("SELECT id FROM clients WHERE hash=? AND kind='token'",await digest(token)).first<string>('id')
-    return id?{props:{id},audience:endpoint}:null
-  }
-})
+const providers=new Map<string,OAuthProvider<Env>>()
+function getProvider(currentOrigin:string):OAuthProvider<Env>{
+  let provider=providers.get(currentOrigin)
+  if(provider)return provider
+  const currentEndpoint=currentOrigin+'/mcp'
+  provider=new OAuthProvider<Env>({
+    apiRoute:'/mcp',
+    apiHandler:{fetch:async(req,env,ctx)=>serveMcp(req,env,(ctx.props as {id:string}).id)},
+    defaultHandler:{fetch:async(req,env)=>{
+      if(new URL(req.url).pathname==='/oauth/authorize')return consent(req,new Store(env),env.OAUTH_PROVIDER)
+      return new Response('Not found',{status:404})
+    }},
+    authorizeEndpoint:'/oauth/authorize', tokenEndpoint:'/oauth/token',clientRegistrationEndpoint:'/oauth/register',
+    scopesSupported:['mail','offline_access'],requiredScopes:['mail'],
+    resourceMetadata:{resource:currentEndpoint,authorization_servers:[currentOrigin]},
+    resolveExternalToken:async({env,token})=>{
+      if(!/^cm_[a-f0-9]{64}$/.test(token))return null
+      const id=await new Store(env).stmt("SELECT id FROM clients WHERE hash=? AND kind='token'",await digest(token)).first<string>('id')
+      return id?{props:{id},audience:currentEndpoint}:null
+    }
+  })
+  providers.set(currentOrigin,provider)
+  return provider
+}
 async function route(req:Request,env:Env,ctx:ExecutionContext){
+  const currentOrigin=gatewayOrigin(env)
   const url=new URL(req.url),path=url.pathname
-  ensure(url.origin===origin,'无效域名',404)
+  ensure(url.origin===currentOrigin,'无效域名',404)
   if(req.method==='GET' && Object.hasOwn(STATIC,path)){
     const type=path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':'text/html'
     return new Response(STATIC[path],{headers:{'Content-Type':type+'; charset=utf-8',
@@ -58,13 +67,14 @@ async function route(req:Request,env:Env,ctx:ExecutionContext){
   if(path==='/api/v1'||path.startsWith('/api/v1/'))return rest(req,new Store(env))
   if(path.startsWith('/api/'))return api(req,new Store(env))
   if(path.startsWith('/admin/'))return login(req,new Store(env))
+  const provider=getProvider(currentOrigin)
   if(path==='/.well-known/oauth-protected-resource' && req.method==='GET'){
     url.pathname+='/mcp'
     return provider.fetch(new Request(url,req),env,ctx)
   }
   if(path==='/mcp'){
     const from=req.headers.get('Origin')
-    ensure(!from||[origin,'https://chatgpt.com','https://gemini.google.com'].includes(from),'来源不允许',403)
+    ensure(!from||[currentOrigin,'https://chatgpt.com','https://gemini.google.com'].includes(from),'来源不允许',403)
   }
   return provider.fetch(req,env,ctx)
 }

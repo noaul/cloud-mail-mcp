@@ -3,7 +3,7 @@ import { authenticate, reserveCreate, type ApiKey } from './keys'
 import { runMail } from './mail'
 import { bodyFields } from './mail-body'
 import { codeFilters, recentCode } from './codes'
-import { ensure, origin, Problem, Store } from './store'
+import { ensure, gatewayOrigin, Problem, Store } from './store'
 
 const id=z.coerce.number().int().positive().safe()
 const listFilters=z.object({
@@ -35,7 +35,8 @@ async function jsonBody(req:Request) {
 
 export async function rest(req:Request,db:Store) {
   const url=new URL(req.url)
-  ensure(!req.headers.has('Origin')||req.headers.get('Origin')===origin,'来源不允许',403)
+  const expectedOrigin=gatewayOrigin(db.env)
+  ensure(!req.headers.has('Origin')||req.headers.get('Origin')===expectedOrigin,'来源不允许',403)
   const key=await authenticate(req,db)
   const settings=await db.settings()
   ensure(settings.enabled,'服务已关闭',403)

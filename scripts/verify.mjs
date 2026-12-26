@@ -255,3 +255,60 @@ try{
   assert.deepEqual(oauthExt.accounts.map(a=>a.id),['cn:1'])
   console.log('PASS OAuth discovery, DCR, consent with mailbox/group/prefix/external selection, PKCE exchange, MCP authentication')
 }finally{await mf.dispose()}
+
+// Verify runtime origin overrides (Deploy to Cloudflare / Wrangler mode) without DaMail keys
+const customBase='https://mcp.custom.test'
+const customMail='https://webmail.custom.test'
+const mf2=new Miniflare(convertV4MiniflareOptions({workers:[
+  {name:'gateway',modules:true,scriptPath:'dist/worker.mjs',compatibilityDate:'2026-12-01',compatibilityFlags:['nodejs_compat','global_fetch_strictly_public'],d1Databases:['DB'],kvNamespaces:['OAUTH_KV'],serviceBindings:{MAIL:{name:'mail',entrypoint:'Bridge'}},
+    bindings:{GATEWAY_ORIGIN:customBase,MAIL_ORIGIN:customMail,DAMAIL_CN_ORIGIN:'',DAMAIL_GLOBAL_ORIGIN:''},
+    outboundService:async req=>{throw Error('Unexpected outbound call without DaMail keys: '+req.url)}},
+  {name:'mail',modules:true,compatibilityDate:'2026-12-01',script:`
+  import {WorkerEntrypoint} from 'cloudflare:workers';
+  export class Bridge extends WorkerEntrypoint {
+    async call(action,args){
+      if(action==="ticket")return {ok:args.ticket===args.state}
+      if(action==="domains")return ["custom.test"]
+      if(action==="accounts")return [{id:1,email:"root@custom.test",primary:true}]
+      throw Error("unexpected action "+action)
+    }
+  }
+  export default {fetch(){return new Response(null,{status:404})}}`}
+]}))
+try{
+  const db2=await mf2.getD1Database('DB','gateway')
+  for(const m of ['001','002','003','004','005'])await db2.exec(readFileSync('migrations/'+m+'.sql','utf8'))
+  assert.equal((await mf2.dispatchFetch(base+'/health')).status,404)
+  assert.equal((await mf2.dispatchFetch(customBase+'/health')).status,200)
+  const loginRes=await mf2.dispatchFetch(customBase+'/admin/login',{redirect:'manual'})
+  assert.equal(loginRes.status,303)
+  const loginLoc=new URL(loginRes.headers.get('location'))
+  assert.equal(loginLoc.origin,customMail)
+  assert.equal(loginLoc.pathname,'/mcp-connect')
+  const state2=loginLoc.searchParams.get('state')
+  const loginCookie=loginRes.headers.get('set-cookie').split(';')[0]
+  assert.equal((await mf2.dispatchFetch(customBase+'/admin/callback',{method:'POST',redirect:'manual',headers:{Origin:'https://mail.example.org',cookie:loginCookie,'Content-Type':'application/x-www-form-urlencoded'},body:'ticket='+state2})).status,403)
+  const cbRes=await mf2.dispatchFetch(customBase+'/admin/callback',{method:'POST',redirect:'manual',headers:{Origin:customMail,cookie:loginCookie,'Content-Type':'application/x-www-form-urlencoded'},body:'ticket='+state2})
+  assert.equal(cbRes.status,303)
+  const adminCookie=cbRes.headers.get('set-cookie').split(';')[0]
+  const stRes=await mf2.dispatchFetch(customBase+'/api/state',{headers:{cookie:adminCookie}})
+  assert.equal(stRes.status,200)
+  const stData=await stRes.json()
+  assert.equal(stData.endpoint,customBase+'/mcp')
+  const extRes=await mf2.dispatchFetch(customBase+'/api/externalList',{headers:{cookie:adminCookie}})
+  assert.equal(extRes.status,200)
+  assert.deepEqual(await extRes.json(),{configured:false,accounts:[],grants:[],errors:[]})
+  const prmRes=await mf2.dispatchFetch(customBase+'/.well-known/oauth-protected-resource')
+  assert.equal(prmRes.status,200)
+  const prm=await prmRes.json()
+  assert.equal(prm.resource,customBase+'/mcp')
+  assert.deepEqual(prm.authorization_servers,[customBase])
+  const cliRes=await mf2.dispatchFetch(customBase+'/api/clients',{method:'POST',headers:{Origin:customBase,cookie:adminCookie,'Content-Type':'application/json'},body:JSON.stringify({name:'self-hosted-only',mode:'all',accounts:[],permissions:['read']})})
+  const {token:tok2}=await cliRes.json()
+  const mcpRes=await mf2.dispatchFetch(customBase+'/mcp',{method:'POST',headers:{Authorization:'Bearer '+tok2,Accept:'application/json, text/event-stream','Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list',params:{}})})
+  assert.equal(mcpRes.status,200)
+  const mcpTools=(await mcpRes.json()).result.tools
+  assert.equal(mcpTools.length,11)
+  assert.ok(!mcpTools.some(t=>t.name.startsWith('external_')))
+  console.log('PASS runtime GATEWAY_ORIGIN/MAIL_ORIGIN overrides and zero-DaMail standalone mode')
+}finally{await mf2.dispose()}

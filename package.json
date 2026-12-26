@@ -6,7 +6,28 @@
   "scripts": {
     "check": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
-    "build": "npm --prefix web run build && node scripts/build.mjs"
+    "build": "node scripts/build-web.mjs && node scripts/build.mjs",
+    "db:migrations:apply": "wrangler d1 migrations apply DB --remote",
+    "deploy": "npm run db:migrations:apply && wrangler deploy"
+  },
+  "cloudflare": {
+    "bindings": {
+      "GATEWAY_ORIGIN": {
+        "description": "Public HTTPS origin of this Mail Hub MCP gateway (e.g. `https://mails.yourdomain.com` or your `https://<worker>.<subdomain>.workers.dev` URL, without a trailing slash)."
+      },
+      "MAIL_ORIGIN": {
+        "description": "Public HTTPS origin of your deployed `cloud-mail` Worker (e.g. `https://mail.yourdomain.com`) used for `/mcp-connect` login handoff."
+      },
+      "DAMAIL_CN_ORIGIN": {
+        "description": "Optional. Public HTTPS origin of your domestic DaMail instance. Leave empty if you do not use DaMail."
+      },
+      "DAMAIL_GLOBAL_ORIGIN": {
+        "description": "Optional. Public HTTPS origin of your global DaMail instance. Leave empty if you do not use DaMail."
+      },
+      "MAIL": {
+        "description": "Service Binding to your already-deployed `cloud-mail` Worker exposing the `MailMcpBridge` entrypoint (see `noaul/cloud-mail`)."
+      }
+    }
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^1.5.0",
@@ -21,6 +42,7 @@
     "esbuild": "^0.28.2",
     "miniflare": "^5.20261216.0",
     "tsx": "^4.23.16",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "wrangler": "^4.177.0"
   }
 }
