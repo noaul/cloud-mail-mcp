@@ -62,11 +62,22 @@ export async function smoke(query,sites){
     await restSmoke(query,key,sites.gateway)
     // The short-lived probe can enumerate the explicitly scoped connectors.
     // Never write addresses, account names, message data, or errors from upstream to CI.
+    const connectorOverrides=new Map()
+    try{
+      const rows=await query('SELECT instance, origin, api_key FROM external_connectors')
+      for(const row of rows?.[0]?.results??[]){
+        if(row?.instance)connectorOverrides.set(row.instance,row)
+      }
+    }catch{}
     const accounts=[]
     for(const region of ['cn','global']){
-      const secret=process.env['DAMAIL_'+region.toUpperCase()+'_KEY']
+      const row=connectorOverrides.get(region)
+      const secret=row && row.api_key!==null && row.api_key!==undefined
+        ? String(row.api_key).trim()
+        : process.env['DAMAIL_'+region.toUpperCase()+'_KEY']?.trim()
+      const origin=row?.origin?.trim() || sites[region]
       if(!secret)continue
-      const response=await fetch(sites[region]+'/api/v1/accounts',{
+      const response=await fetch(origin+'/api/v1/accounts',{
         redirect:'error',headers:{Authorization:'Bearer '+secret},signal:AbortSignal.timeout(20000)})
       assert(response.ok,'DaMail account preflight failed: '+region)
       const list=await response.json()
