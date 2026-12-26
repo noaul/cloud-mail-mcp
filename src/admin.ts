@@ -98,7 +98,7 @@ export async function api(req:Request,db:Store){
   const id=()=>z.string().uuid().parse(body.id)
   const policy=()=>{
     const p=policySchema.parse(body)
-    if(p.mode==='all' || !p.permissions.length)return {...p,accounts:[],groups:[],prefixes:[]}
+    if(p.mode==='all' || !p.permissions.length)return {...p,accounts:[],groups:[],prefixes:[],suffixes:[]}
     return p
   }
   let ok=false, result:Response

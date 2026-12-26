@@ -107,6 +107,7 @@ export interface CreateClientPayload {
   accounts: number[]
   groups?: string[]
   prefixes?: string[]
+  suffixes?: string[]
 }
 
 export interface CreateClientResult {
@@ -131,6 +132,7 @@ export interface UpdateClientPayload {
   accounts: number[]
   groups?: string[]
   prefixes?: string[]
+  suffixes?: string[]
 }
 
 export function postUpdateClient(

@@ -49,6 +49,7 @@ export interface Client {
   accounts: number[]
   groups?: string[]
   prefixes?: string[]
+  suffixes?: string[]
   created: number
 }
 

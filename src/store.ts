@@ -20,13 +20,15 @@ export interface Env extends SiteEnv {
 }
 export const permissions = ['read','create','send','manage','attachment','delete'] as const
 export const prefixRuleSchema = z.string().trim().toLowerCase().min(1).max(64).regex(/^[a-z0-9_.-]+$/)
+export const suffixRuleSchema = prefixRuleSchema
 export const groupRuleSchema = z.string().trim().min(1).max(64).regex(/^[^\x00-\x1f\x7f]+$/)
 export const policySchema = z.object({
   permissions: z.array(z.enum(permissions)).max(6).transform(items=>[...new Set(items)]),
   mode: z.enum(['managed','selected','all']),
   accounts: z.array(z.number().int().positive().safe()).max(2000).transform(items=>[...new Set(items)]),
   groups: z.array(groupRuleSchema).max(200).optional().default([]).transform(items=>[...new Set(items)]),
-  prefixes: z.array(prefixRuleSchema).max(200).optional().default([]).transform(items=>[...new Set(items)])
+  prefixes: z.array(prefixRuleSchema).max(200).optional().default([]).transform(items=>[...new Set(items)]),
+  suffixes: z.array(suffixRuleSchema).max(200).optional().default([]).transform(items=>[...new Set(items)])
 })
 export const settingsSchema = z.object({
   enabled:z.boolean(), allowDelete:z.boolean(), defaultDomain:z.string().max(253),
@@ -41,7 +43,7 @@ export type Policy = z.infer<typeof policySchema>
 export type Client = Policy & {id:string,name:string,kind:string,created:number}
 export type Settings = z.infer<typeof settingsSchema>
 export const defaults: Settings = {enabled:true,allowDelete:false,defaultDomain:'',randomLength:10,pattern:'mixed',startsWith:'',createLimit:20,sendLimit:30}
-export const admin: Client = {id:'admin',name:'管理台',kind:'admin',mode:'all',accounts:[],groups:[],prefixes:[],permissions:[...permissions],created:0}
+export const admin: Client = {id:'admin',name:'管理台',kind:'admin',mode:'all',accounts:[],groups:[],prefixes:[],suffixes:[],permissions:[...permissions],created:0}
 export const day = 86400000
 export const today = () => Math.floor(Date.now()/day)*day
 export const random = () => crypto.randomUUID().replaceAll('-','')+crypto.randomUUID().replaceAll('-','')
@@ -61,12 +63,20 @@ export function emailPrefix(email:string) {
   const at=email.indexOf('@')
   return (at>0?email.slice(0,at):email).toLowerCase()
 }
-export function matchesPolicyRules(account:{email:string,primary?:boolean},group:string,policy:Pick<Policy,'groups'|'prefixes'>) {
+export function emailSuffix(email:string) {
+  const at=email.indexOf('@')
+  return (at>0?email.slice(at+1):'').toLowerCase()
+}
+export function matchesPolicyRules(account:{email:string,primary?:boolean},group:string,policy:Pick<Policy,'groups'|'prefixes'|'suffixes'>) {
   if(account.primary)return false
   if(policy.groups.length && group && policy.groups.includes(group))return true
   if(policy.prefixes.length){
     const local=emailPrefix(account.email)
     if(policy.prefixes.some(p=>local.startsWith(p)))return true
+  }
+  if(policy.suffixes.length){
+    const domain=emailSuffix(account.email)
+    if(policy.suffixes.some(s=>domain.endsWith(s)))return true
   }
   return false
 }
@@ -176,7 +186,7 @@ export class Store {
       if(c.mode==='all')return true
       if(c.accounts.includes(id))return true
       if(c.mode==='managed' && !!boxes.get(id)?.managed)return true
-      if(!c.groups.length && !c.prefixes.length)return false
+      if(!c.groups.length && !c.prefixes.length && !c.suffixes.length)return false
       const acc=(await ensureAccounts()).get(id)
       if(!acc)return false
       const {group}=describeBox(boxes.get(id),acc.primary)

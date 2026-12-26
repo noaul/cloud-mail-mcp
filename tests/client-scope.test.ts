@@ -244,6 +244,7 @@ test('OAuth consent renders mailbox/group/prefix selectors and saves chosen scop
     assert.match(html, /name="group" value="科研"/)
     assert.match(html, /name="prefix" value="team"/)
     assert.match(html, /name="customPrefixes"/)
+    assert.match(html, /name="suffix" value="example\.org"/)
     assert.match(html, /name="account" value="1"/)
 
     // POST with selected mode + multi-group + multi-prefix + custom prefix + explicit account
@@ -257,6 +258,7 @@ test('OAuth consent renders mailbox/group/prefix selectors and saves chosen scop
     params.append('group', 'VIP组')
     params.append('prefix', 'team')
     params.set('customPrefixes', 'manual, other')
+    params.append('suffix', 'example.org')
     params.append('account', '1')
 
     const postRes = await consent(
@@ -283,6 +285,7 @@ test('OAuth consent renders mailbox/group/prefix selectors and saves chosen scop
     assert.deepEqual(client.accounts, [1])
     assert.deepEqual(client.groups, ['科研', 'VIP组'])
     assert.deepEqual(client.prefixes, ['team', 'manual', 'other'])
+    assert.deepEqual(client.suffixes, ['example.org'])
 
     // Verify enforcement via MailContext
     const ctx = await db.context(client, await db.settings())

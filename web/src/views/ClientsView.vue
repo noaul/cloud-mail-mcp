@@ -251,10 +251,16 @@ function sameNumberSet(a: readonly number[], b: readonly number[]): boolean {
 
 // Unified Create / Edit Client Modal (Cloud Mail + External DaMail)
 const PREFIX_RULE_RE = /^[a-z0-9_.-]+$/
+const SUFFIX_RULE_RE = /^[a-z0-9_.-]+$/
 
 function emailPrefix(email: string): string {
   const at = email.indexOf('@')
   return (at > 0 ? email.slice(0, at) : email).toLowerCase()
+}
+
+function emailSuffix(email: string): string {
+  const at = email.indexOf('@')
+  return (at > 0 ? email.slice(at + 1) : '').toLowerCase()
 }
 
 const formModal = reactive<{
@@ -268,8 +274,10 @@ const formModal = reactive<{
   accounts: number[]
   groups: string[]
   prefixes: string[]
+  suffixes: string[]
   customGroupInput: string
   customPrefixInput: string
+  customSuffixInput: string
   prefixQuery: string
   accountQuery: string
   onlyMatchedAccounts: boolean
@@ -290,8 +298,10 @@ const formModal = reactive<{
   accounts: [],
   groups: [],
   prefixes: [],
+  suffixes: [],
   customGroupInput: '',
   customPrefixInput: '',
+  customSuffixInput: '',
   prefixQuery: '',
   accountQuery: '',
   onlyMatchedAccounts: false,
@@ -309,12 +319,14 @@ function openCreateClient() {
   formModal.name = ''
   formModal.kind = ''
   formModal.permissions = ['read']
-  formModal.mode = 'managed'
+  formModal.mode = 'selected'
   formModal.accounts = []
   formModal.groups = []
   formModal.prefixes = []
+  formModal.suffixes = []
   formModal.customGroupInput = ''
   formModal.customPrefixInput = ''
+  formModal.customSuffixInput = ''
   formModal.prefixQuery = ''
   formModal.accountQuery = ''
   formModal.onlyMatchedAccounts = false
@@ -338,8 +350,10 @@ function openEditClient(client: Client, initialTab: 'cloud' | 'external' = 'clou
   formModal.accounts = [...client.accounts]
   formModal.groups = [...(client.groups ?? [])]
   formModal.prefixes = [...(client.prefixes ?? [])]
+  formModal.suffixes = [...(client.suffixes ?? [])]
   formModal.customGroupInput = ''
   formModal.customPrefixInput = ''
+  formModal.customSuffixInput = ''
   formModal.prefixQuery = ''
   formModal.accountQuery = ''
   formModal.onlyMatchedAccounts = false
@@ -412,6 +426,18 @@ const availablePrefixes = computed(() => {
     })
 })
 
+const availableSuffixes = computed(() => {
+  const set = new Set<string>(formModal.suffixes)
+  for (const acc of nonPrimaryAccounts.value) {
+    const suffix = emailSuffix(acc.email)
+    if (suffix) set.add(suffix)
+  }
+  return [...set].map((suffix) => ({
+    suffix,
+    count: nonPrimaryAccounts.value.filter((a) => emailSuffix(a.email) === suffix).length
+  })).sort((a, b) => b.count - a.count || a.suffix.localeCompare(b.suffix))
+})
+
 function accountMatchReasons(acc: {
   id: number
   email: string
@@ -428,6 +454,7 @@ function accountMatchReasons(acc: {
       const local = emailPrefix(acc.email)
       if (formModal.prefixes.some((p) => local.startsWith(p))) reasons.push('前缀命中')
     }
+    if (formModal.suffixes.some((s) => emailSuffix(acc.email) === s)) reasons.push('后缀命中')
   }
   if (formModal.accounts.includes(acc.id)) reasons.push('精确勾选')
   return reasons
@@ -444,6 +471,7 @@ function accountMatchedByRule(acc: {
     const local = emailPrefix(acc.email)
     if (formModal.prefixes.some((p) => local.startsWith(p))) return true
   }
+  if (formModal.suffixes.some((s) => emailSuffix(acc.email) === s)) return true
   return false
 }
 
@@ -455,9 +483,7 @@ const includeManagedRule = computed({
 })
 
 function selectRulesScope() {
-  if (formModal.mode === 'all') {
-    formModal.mode = 'selected'
-  }
+  formModal.mode = 'selected'
 }
 
 const activeRuleChips = computed(() => {
@@ -470,6 +496,9 @@ const activeRuleChips = computed(() => {
   }
   for (const p of formModal.prefixes) {
     chips.push({ key: `prefix:${p}`, label: `前缀：${p}*`, tone: 'badge-accent' })
+  }
+  for (const s of formModal.suffixes) {
+    chips.push({ key: `suffix:${s}`, label: `后缀：@${s}`, tone: 'badge-warning' })
   }
   if (formModal.accounts.length > 0) {
     chips.push({
@@ -485,6 +514,7 @@ function clearAllScopeRules() {
   formModal.mode = 'selected'
   formModal.groups = []
   formModal.prefixes = []
+  formModal.suffixes = []
   formModal.accounts = []
 }
 
@@ -604,6 +634,24 @@ function addCustomPrefix() {
   formModal.customPrefixInput = ''
 }
 
+function toggleSuffix(suffix: string) {
+  const idx = formModal.suffixes.indexOf(suffix)
+  if (idx >= 0) formModal.suffixes.splice(idx, 1)
+  else formModal.suffixes.push(suffix)
+}
+
+function addCustomSuffix() {
+  const parts = formModal.customSuffixInput.split(/[\s,，;；]+/).map((s) => s.trim().toLowerCase().replace(/^@/, '')).filter(Boolean)
+  for (const suffix of parts) {
+    if (suffix.length > 64 || !SUFFIX_RULE_RE.test(suffix)) {
+      toast.warning(`后缀「${suffix}」格式无效`)
+      return
+    }
+    if (!formModal.suffixes.includes(suffix)) formModal.suffixes.push(suffix)
+  }
+  formModal.customSuffixInput = ''
+}
+
 function selectAllVisibleAccounts() {
   const set = new Set(formModal.accounts)
   for (const acc of filteredSelectableAccounts.value) {
@@ -700,9 +748,9 @@ async function submitClientForm() {
     return
   }
   if (formModal.permissions.length && formModal.mode !== 'all' &&
-      (formModal.customGroupInput.trim() || formModal.customPrefixInput.trim())) {
+      (formModal.customGroupInput.trim() || formModal.customPrefixInput.trim() || formModal.customSuffixInput.trim())) {
     formModal.tab = 'cloud'
-    toast.warning('还有未添加的分组或前缀。请先添加并核对范围，或清空输入框。')
+      toast.warning('还有未添加的分组、前缀或后缀。请先添加并核对范围，或清空输入框。')
     return
   }
   if (
@@ -710,7 +758,8 @@ async function submitClientForm() {
     formModal.mode === 'selected' &&
     formModal.accounts.length === 0 &&
     formModal.groups.length === 0 &&
-    formModal.prefixes.length === 0
+    formModal.prefixes.length === 0 &&
+    formModal.suffixes.length === 0
   ) {
     formModal.tab = 'cloud'
     toast.warning('仅指定范围模式下请至少勾选一个分组、前缀或具体邮箱')
@@ -737,6 +786,7 @@ async function submitClientForm() {
   const accountsPayload = scopedCloud ? [...formModal.accounts] : []
   const groupsPayload = scopedCloud ? [...formModal.groups] : []
   const prefixesPayload = scopedCloud ? [...formModal.prefixes] : []
+  const suffixesPayload = scopedCloud ? [...formModal.suffixes] : []
 
   formModal.submitting = true
   try {
@@ -755,13 +805,18 @@ async function submitClientForm() {
         existingClient && existingClient.mode !== 'all'
           ? existingClient.prefixes ?? []
           : []
+      const existingCloudSuffixes =
+        existingClient && existingClient.mode !== 'all'
+          ? existingClient.suffixes ?? []
+          : []
       const cloudChanged =
         !existingClient ||
         existingClient.mode !== effectiveMode ||
         !sameStringSet(existingClient.permissions, formModal.permissions) ||
         !sameNumberSet(existingCloudAccounts, accountsPayload) ||
         !sameStringSet(existingCloudGroups, groupsPayload) ||
-        !sameStringSet(existingCloudPrefixes, prefixesPayload)
+        !sameStringSet(existingCloudPrefixes, prefixesPayload) ||
+        !sameStringSet(existingCloudSuffixes, suffixesPayload)
 
       const existingExt = extGrantMap.value.get(clientId)
       const prevExtAcc = existingExt ? existingExt.accounts : []
@@ -777,7 +832,8 @@ async function submitClientForm() {
           mode: effectiveMode,
           accounts: accountsPayload,
           groups: groupsPayload,
-          prefixes: prefixesPayload
+          prefixes: prefixesPayload,
+          suffixes: suffixesPayload
         })
       }
       if (extChanged) {
@@ -801,7 +857,8 @@ async function submitClientForm() {
         mode: effectiveMode,
         accounts: accountsPayload,
         groups: groupsPayload,
-        prefixes: prefixesPayload
+        prefixes: prefixesPayload,
+        suffixes: suffixesPayload
       })
       formModal.open = false
 
@@ -1345,7 +1402,7 @@ async function handleCleanupOAuth() {
             </div>
 
             <!-- Rule 1: Managed mailboxes shortcut -->
-            <label class="managed-rule-toggle" :class="{ checked: includeManagedRule }">
+            <label v-if="false" class="managed-rule-toggle" :class="{ checked: includeManagedRule }">
               <input v-model="includeManagedRule" type="checkbox" />
               <div>
                 <div class="mode-label">规则 1：包含所有 MCP 托管邮箱</div>
@@ -1473,8 +1530,58 @@ async function handleCleanupOAuth() {
               </div>
             </div>
 
+            <!-- Rule 4: Domain suffix multi-select -->
+            <div class="field rule-suffix-field">
+              <div class="selected-head">
+                <label class="field-label">
+                  规则 4：按后缀匹配（已选 {{ formModal.suffixes.length }} 个，不含主账号）
+                </label>
+                <button
+                  v-if="formModal.suffixes.length > 0"
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  @click="formModal.suffixes = []"
+                >
+                  清空后缀
+                </button>
+              </div>
+              <div v-if="availableSuffixes.length > 0" class="rule-chips">
+                <label
+                  v-for="item in availableSuffixes"
+                  :key="item.suffix"
+                  class="rule-chip mono"
+                  :class="{ checked: formModal.suffixes.includes(item.suffix) }"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="formModal.suffixes.includes(item.suffix)"
+                    @change="toggleSuffix(item.suffix)"
+                  />
+                  <span>@{{ item.suffix }}</span>
+                  <span class="chip-count num">{{ item.count }}</span>
+                </label>
+              </div>
+              <div class="rule-add-row">
+                <input
+                  v-model="formModal.customSuffixInput"
+                  type="text"
+                  class="input input-compact rule-add-input mono"
+                  placeholder="输入邮箱后缀（如 example.org）"
+                  @keydown.enter.prevent="addCustomSuffix"
+                />
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  :disabled="!formModal.customSuffixInput.trim()"
+                  @click="addCustomSuffix"
+                >
+                  添加后缀
+                </button>
+              </div>
+            </div>
+
             <!-- Rule 4: Individual accounts picker -->
-            <div class="field">
+            <div v-if="false" class="field">
               <div class="selected-head">
                 <label class="field-label">
                   规则 4：精确勾选自建邮箱（已选 {{ formModal.accounts.length }} 个，可含主账号）
@@ -1949,13 +2056,36 @@ async function handleCleanupOAuth() {
 }
 
 .rules-builder {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
   padding: 14px;
   border-radius: 12px;
   background: var(--bg-subtle);
   border: 1px solid var(--border-subtle);
+}
+
+.rules-builder > .rules-summary-box,
+.rules-builder > .managed-rule-toggle {
+  grid-column: 1 / -1;
+}
+
+.rules-builder > .field {
+  min-width: 0;
+  padding: 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--bg-subtle);
+}
+
+.rules-builder > .field .field-label {
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.rules-builder > .field .rule-chips {
+  max-height: 72px;
+  padding: 4px;
 }
 
 .rules-summary-box {
@@ -2132,6 +2262,10 @@ async function handleCleanupOAuth() {
   background: var(--bg-subtle);
 }
 
+.rule-suffix-field {
+  grid-column: 3;
+}
+
 .rule-chip {
   display: inline-flex;
   align-items: center;
@@ -2268,6 +2402,12 @@ async function handleCleanupOAuth() {
   }
   .input-compact {
     width: 100%;
+  }
+  .rules-builder {
+    grid-template-columns: 1fr;
+  }
+  .rule-suffix-field {
+    grid-column: auto;
   }
 }
 </style>
