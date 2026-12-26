@@ -23,19 +23,19 @@ const escape = (s: string) =>
   s.replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';')
 
 const labels: Record<(typeof permissions)[number], string> = {
-  read: '查询和阅读邮件',
-  create: '创建新地址',
-  manage: '分组、改名及标记',
-  send: '直接发送邮件和管理草稿（立即发出）',
-  attachment: '读取和添加附件',
-  delete: '删除地址',
+  read: '读取邮件',
+  create: '创建邮箱',
+  manage: '管理邮箱',
+  send: '直接发信',
+  attachment: '附件访问',
+  delete: '删除邮箱',
 }
 
 const extLabels: Record<(typeof externalPermissions)[number], string> = {
   read: '读取邮件',
   attachment: '附件访问',
-  manage: '已读 / 星标',
-  draft: '草稿与审批',
+  manage: '已读星标',
+  draft: '草稿审批',
 }
 
 const modeSchema = z.enum(['managed', 'selected', 'all'])
@@ -165,23 +165,23 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
 
     const extSectionHtml =
       extConfigured && (extList.accounts.length > 0 || extList.errors.length > 0)
-        ? `<details class="ext-box"><summary><span>第三方外部邮箱（可选）</span><small>${extList.accounts.length ? `可选 ${extList.accounts.length} 个` : '站点暂不可达'}</small></summary>
+        ? `<details class="ext-box"><summary><span>第三方邮箱</span><small>${extList.accounts.length ? `可选 ${extList.accounts.length} 个` : '暂不可达'}</small></summary>
         <div class="ext-body">
           ${extList.errors.length ? `<div class="warn">${escape(extList.errors.join('；'))}</div>` : ''}
           ${
             extList.accounts.length
-              ? `<div class="sub-label">勾选外部邮箱</div>
+              ? `<div class="sub-label">功能权限</div>
+          <div class="grants grants-4">${externalPermissions
+            .map(
+              (p) =>
+                `<label class="perm-chip"><input type="checkbox" name="extGrant" value="${p}" ${p === 'read' ? 'checked' : ''}><span>${extLabels[p]}</span></label>`,
+            )
+            .join('')}</div>
+          <div class="sub-label">外部邮箱</div>
           <div class="acc-list">${extList.accounts
             .map(
               (acc) =>
                 `<label class="acc-row"><input type="checkbox" name="extAccount" value="${escape(acc.id)}"><span class="tag tag-info">${escape(regionLabel(acc.id))}</span><span class="acc-email mono">${escape(acc.email)}</span>${acc.name ? `<span class="acc-name">${escape(acc.name)}</span>` : ''}</label>`,
-            )
-            .join('')}</div>
-          <div class="sub-label">第三方邮箱权限（仅勾选外部邮箱后生效）</div>
-          <div class="chip-grid">${externalPermissions
-            .map(
-              (p) =>
-                `<label class="chip"><input type="checkbox" name="extGrant" value="${p}" ${p === 'read' ? 'checked' : ''}><span>${extLabels[p]}</span></label>`,
             )
             .join('')}</div>`
               : ''
@@ -194,53 +194,52 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
     :root{--accent:#1677ff;--accent-soft:rgba(22,119,255,.1);--accent-border:rgba(22,119,255,.35);--bg:#f0f4fa;--surface:#ffffff;--subtle:#f7f8fa;--border:rgba(5,5,5,.1);--glass-border:rgba(255,255,255,.78);--text:#141414;--sec:rgba(17,24,39,.68);--muted:rgba(17,24,39,.48);--shadow:0 12px 32px rgba(17,24,39,.08),0 2px 6px rgba(17,24,39,.04);--warn-bg:#fffbe6;--warn-border:#ffe58f;--warn-text:#d46b08;--ok-bg:rgba(22,163,74,.12);--ok-text:#15803d;--info-bg:rgba(2,132,199,.12);--info-text:#0369a1}
     @media(prefers-color-scheme:dark){:root{--accent-soft:rgba(22,119,255,.18);--accent-border:rgba(77,155,255,.45);--bg:#0b0b0e;--surface:#141519;--subtle:#1b1d23;--border:rgba(255,255,255,.12);--glass-border:rgba(255,255,255,.1);--text:rgba(255,255,255,.92);--sec:rgba(255,255,255,.68);--muted:rgba(255,255,255,.48);--shadow:0 16px 40px rgba(0,0,0,.5);--warn-bg:rgba(250,173,20,.15);--warn-border:rgba(255,197,61,.3);--warn-text:#ffc53d;--ok-bg:rgba(34,197,94,.18);--ok-text:#4ade80;--info-bg:rgba(56,189,248,.18);--info-text:#38bdf8}}
     *{box-sizing:border-box}
-    body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 14px;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;color:var(--text);background:radial-gradient(45vmax 40vmax at -6% 2%,rgba(22,119,255,.22),transparent 70%),radial-gradient(40vmax 36vmax at 6% 100%,rgba(167,139,250,.2),transparent 70%),radial-gradient(36vmax 32vmax at 100% -4%,rgba(94,234,212,.16),transparent 70%),var(--bg);overflow-wrap:anywhere;-webkit-font-smoothing:antialiased}
-    .card{width:100%;max-width:760px;padding:22px 22px 18px;border-radius:20px;background:var(--surface);border:1px solid var(--glass-border);box-shadow:var(--shadow);display:flex;flex-direction:column;gap:10px}
-    .brand{display:flex;align-items:center;gap:12px}
-    .mark{width:38px;height:38px;border-radius:11px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;color:#fff;background:linear-gradient(135deg,#4d9bff 0%,#1677ff 100%);box-shadow:0 3px 8px rgba(22,119,255,.32),inset 0 1px 0 rgba(255,255,255,.28)}
-    .brand-text{display:flex;flex-direction:column;line-height:1.25}
-    .brand-text strong{font-size:15px;font-weight:650}
-    .brand-text span{font-size:12px;color:var(--muted)}
-    h1{margin:2px 0 0;font-size:18.5px;font-weight:650;letter-spacing:-.02em}
-    p{margin:0;color:var(--sec);font-size:13.5px}
+    body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px 14px;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;color:var(--text);background:radial-gradient(45vmax 40vmax at -6% 2%,rgba(22,119,255,.22),transparent 70%),radial-gradient(40vmax 36vmax at 6% 100%,rgba(167,139,250,.2),transparent 70%),radial-gradient(36vmax 32vmax at 100% -4%,rgba(94,234,212,.16),transparent 70%),var(--bg);overflow-wrap:anywhere;-webkit-font-smoothing:antialiased}
+    .card{width:100%;max-width:740px;padding:20px 22px 18px;border-radius:18px;background:var(--surface);border:1px solid var(--glass-border);box-shadow:var(--shadow);display:flex;flex-direction:column;gap:10px}
+    .head-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+    .brand{display:flex;align-items:center;gap:10px}
+    .mark{width:34px;height:34px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;color:#fff;background:linear-gradient(135deg,#4d9bff 0%,#1677ff 100%);box-shadow:0 3px 8px rgba(22,119,255,.32),inset 0 1px 0 rgba(255,255,255,.28)}
+    .brand-text{display:flex;flex-direction:column;line-height:1.2}
+    .brand-text strong{font-size:14.5px;font-weight:650}
+    .brand-text span{font-size:11.5px;color:var(--muted)}
+    h1{margin:0;font-size:17.5px;font-weight:650;letter-spacing:-.02em}
+    p{margin:0;color:var(--sec);font-size:13px}
     form{display:flex;flex-direction:column;gap:10px}
-    .uri{padding:8px 11px;border-radius:10px;background:var(--subtle);border:1px solid var(--border);font:12.5px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--sec)}
-    .warn{padding:9px 12px;border-radius:10px;background:var(--warn-bg);border:1px solid var(--warn-border);color:var(--warn-text);font-size:12.5px}
-    .section{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:12px;background:var(--subtle);border:1px solid var(--border)}
+    .uri{padding:6px 10px;border-radius:8px;background:var(--subtle);border:1px solid var(--border);font:12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--sec)}
+    .warn{padding:8px 11px;border-radius:9px;background:var(--warn-bg);border:1px solid var(--warn-border);color:var(--warn-text);font-size:12.5px}
+    .section{display:flex;flex-direction:column;gap:8px;padding:11px 12px;border-radius:12px;background:var(--subtle);border:1px solid var(--border)}
     .sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
     .sec-title{font-size:13px;font-weight:650;color:var(--text)}
     .sec-meta{font-size:12px;color:var(--muted)}
-    .sub-label{font-size:12px;font-weight:600;color:var(--sec);margin-top:4px}
-    .grants{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:7px 12px}
-    label{display:flex;align-items:center;gap:8px;margin:0;font-size:13px;cursor:pointer}
-    input[type="checkbox"],input[type="radio"]{width:15px;height:15px;accent-color:var(--accent);flex-shrink:0;margin:0}
-    .modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
-    .mode-item{display:flex;align-items:flex-start;gap:9px;padding:8px 10px;border-radius:9px;border:1px solid var(--border);background:var(--surface)}
-    .mode-item input{margin-top:3px}
-    .mode-item strong{display:block;font-size:13px;font-weight:600}
-    .mode-item span{display:block;font-size:12px;color:var(--muted)}
-    .scope-panel{display:flex;flex-direction:column;gap:8px;padding:9px;border-radius:10px;background:var(--surface);border:1px solid var(--border)}
+    .sub-label{font-size:12px;font-weight:600;color:var(--sec)}
+    .grants{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+    .grants-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+    label{display:flex;align-items:center;gap:7px;margin:0;font-size:13px;cursor:pointer}
+    input[type="checkbox"],input[type="radio"]{width:14px;height:14px;accent-color:var(--accent);flex-shrink:0;margin:0}
+    .perm-chip{height:33px;padding:0 10px;border-radius:8px;border:1px solid var(--border);background:var(--surface);font-size:12.5px;font-weight:500;user-select:none}
+    .perm-chip:has(input:checked){border-color:var(--accent-border);background:var(--accent-soft)}
+    .modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+    .mode-pill{height:34px;padding:0 12px;border-radius:8px;border:1px solid var(--border);background:var(--surface);font-size:13px;font-weight:550;user-select:none}
+    .mode-pill:has(input:checked){border-color:var(--accent-border);background:var(--accent-soft)}
+    .scope-panel{display:flex;flex-direction:column;gap:8px}
     .scope-panel[hidden]{display:none}
-    .rule-bar{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:8px 10px;border-radius:8px;background:var(--subtle);border:1px solid var(--border);font-size:12px;color:var(--sec)}
-    .rule-toggle{display:flex;align-items:flex-start;gap:9px;padding:8px 10px;border-radius:9px;border:1px solid var(--border);background:var(--subtle)}
-    .rule-toggle:has(input:checked){border-color:var(--accent-border);background:var(--accent-soft)}
-    .rule-toggle input{margin-top:3px}
-    .rule-toggle strong{display:block;font-size:12.5px;font-weight:600}
-    .rule-toggle span{display:block;font-size:11.5px;color:var(--muted)}
     .rule-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-    .rule-block{min-width:0;padding:8px;border:1px solid var(--border);border-radius:9px;background:var(--subtle)}
-    .chip-grid{display:flex;flex-wrap:wrap;gap:5px;max-height:58px;overflow-y:auto}
-    .chip{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;background:var(--surface);border:1px solid var(--border);font-size:12.5px}
+    .rule-block{min-width:0;padding:8px 9px;border:1px solid var(--border);border-radius:9px;background:var(--surface);display:flex;flex-direction:column;gap:6px}
+    .chip-grid{display:flex;flex-wrap:wrap;align-content:flex-start;gap:5px;min-height:48px;max-height:68px;overflow-y:auto}
+    .chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:var(--subtle);border:1px solid var(--border);font-size:12px;max-width:100%}
     .chip:has(input:checked){border-color:var(--accent-border);background:var(--accent-soft)}
     .chip small{font-size:11px;color:var(--muted)}
-    .text-input{width:100%;height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);font:12.5px/1.4 inherit}
-    .text-input:focus{outline:2px solid var(--accent-border);border-color:var(--accent)}
-    .acc-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-    .acc-toolbar .text-input{flex:1;min-width:150px;height:30px}
-    .mini-btn{height:30px;padding:0 10px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--sec);font:12px inherit;cursor:pointer}
+    .text-input{width:100%;height:28px;padding:0 8px;border-radius:7px;border:1px solid var(--border);background:var(--subtle);color:var(--text);font:12px/1.4 inherit;margin-top:auto}
+    .text-input:focus{outline:2px solid var(--accent-border);border-color:var(--accent);background:var(--surface)}
+    .optional-box{border-radius:8px;border:1px solid var(--border);background:var(--surface);padding:6px 10px}
+    .optional-box summary{cursor:pointer;font-size:12px;font-weight:550;color:var(--sec);user-select:none}
+    .optional-body{margin-top:7px;display:flex;flex-direction:column;gap:6px}
+    .acc-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+    .acc-toolbar .text-input{flex:1;min-width:140px;margin-top:0}
+    .mini-btn{height:28px;padding:0 9px;border-radius:7px;border:1px solid var(--border);background:var(--subtle);color:var(--sec);font:12px inherit;cursor:pointer}
     .mini-btn:hover{border-color:var(--accent-border);color:var(--text)}
-    .acc-list{max-height:120px;overflow-y:auto;border:1px solid var(--border);border-radius:9px;background:var(--surface);padding:4px;display:flex;flex-direction:column;gap:2px}
-    .acc-row{padding:6px 8px;border-radius:7px;font-size:12.5px;min-width:0}
+    .acc-list{max-height:110px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;background:var(--surface);padding:3px;display:flex;flex-direction:column;gap:2px}
+    .acc-row{padding:5px 8px;border-radius:6px;font-size:12.5px;min-width:0}
     .acc-row:hover{background:var(--subtle)}
     .acc-row[hidden]{display:none}
     .acc-email{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -254,58 +253,52 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
     .tag-hit[hidden]{display:none}
     .mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
     .empty-note{font-size:12px;color:var(--muted);padding:4px 2px}
-    .ext-box{border-radius:12px;background:var(--subtle);border:1px solid var(--border);padding:10px 12px}
+    .ext-box{border-radius:12px;background:var(--subtle);border:1px solid var(--border);padding:9px 12px}
     .ext-box summary{display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-size:13px;font-weight:650;list-style:none}
     .ext-box summary small{font-weight:400;color:var(--muted);font-size:12px}
-    .ext-body{margin-top:10px;display:flex;flex-direction:column;gap:8px}
-    .hint{font-size:12px;color:var(--muted)}
+    .ext-body{margin-top:9px;display:flex;flex-direction:column;gap:8px}
     .actions{display:flex;gap:10px;margin-top:2px}
-    .actions button{flex:1;height:40px;font:inherit;font-weight:600;color:#fff;background:var(--accent);padding:0 18px;border:0;border-radius:11px;cursor:pointer;box-shadow:0 8px 18px -8px rgba(22,119,255,.6)}
+    .actions button{flex:1;height:38px;font:inherit;font-weight:600;color:#fff;background:var(--accent);padding:0 18px;border:0;border-radius:10px;cursor:pointer;box-shadow:0 8px 18px -8px rgba(22,119,255,.6)}
     .actions button+button{flex:0 0 auto;background:var(--subtle);color:var(--text);border:1px solid var(--border);box-shadow:none;font-weight:500}
-    .foot{margin-top:14px;font-size:12px;color:var(--muted)}
+    .foot{margin-top:10px;font-size:11.5px;color:var(--muted)}
+    @media(max-width:640px){.grants,.grants-4{grid-template-columns:repeat(2,minmax(0,1fr))}.rule-grid,.modes{grid-template-columns:1fr}}
     </style>
     <main class="card">
-    <div class="brand"><span class="mark" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2m0 4-8 5-8-5V6l8 5 8-5z"/></svg></span><span class="brand-text"><strong>Mail Hub MCP</strong><span>统一邮箱 OAuth 2.1 授权</span></span></div>
+    <div class="head-row"><div class="brand"><span class="mark" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2m0 4-8 5-8-5V6l8 5 8-5z"/></svg></span><span class="brand-text"><strong>Mail Hub MCP</strong><span>OAuth 授权</span></span></div></div>
     <h1>允许 ${escape(info.clientName)} 访问邮件？</h1>
-    <p>客户端名称由申请方提供。请确认回调主机 <b>${escape(info.redirectHost)}</b> 属于你正在连接的应用。</p>
-    <div class="uri">${escape(info.redirectUri)}</div>${info.redirectIsLoopback ? '<p class="warn">仅当你刚刚在本机启动登录时才允许本地回调。</p>' : ''}
+    <p>确认回调主机 <b>${escape(info.redirectHost)}</b> 属于当前连接的应用。</p>
+    <div class="uri">${escape(info.redirectUri)}</div>${info.redirectIsLoopback ? '<p class="warn">仅在本机刚发起登录时允许本地回调。</p>' : ''}
     <form method="post" action="/oauth/authorize"><input type="hidden" name="handle" value="${escape(prompt.handle)}">
     ${loadedAccounts === null ? '<p class="warn">自建邮箱列表加载失败，请刷新重试。本次只能授权第三方邮箱。</p>' : `
     <div class="section">
-      <div class="sec-head"><span class="sec-title">自建邮箱功能权限</span><span class="sec-meta">协议范围：${escape(request.scope.join(', '))}</span></div>
+      <div class="sec-head"><span class="sec-title">自建邮箱</span><span class="sec-meta" data-scope-summary></span></div>
       <div class="grants">${permissions
         .filter((p) => p !== 'delete')
         .map(
           (p) =>
-            `<label><input type="checkbox" name="grant" value="${p}" ${p === 'read' ? 'checked' : ''}><span>${labels[p]}</span></label>`,
+            `<label class="perm-chip"><input type="checkbox" name="grant" value="${p}" ${p === 'read' ? 'checked' : ''}><span>${labels[p]}</span></label>`,
         )
         .join('')}</div>
-    </div>
-    <div class="section">
-      <div class="sec-head"><span class="sec-title">自建邮箱授权范围</span><span class="sec-meta" data-scope-summary></span></div>
       <div class="modes">
-        <label class="mode-item"><input type="radio" name="mode" value="selected" checked><div><strong>按筛选规则指定范围（推荐）</strong><span>自由组合下方规则（满足任一条件即可访问），精准隔离可见邮箱</span></div></label>
-        <label class="mode-item"><input type="radio" name="mode" value="all"><div><strong>全部自建邮箱</strong><span>包含主账号在内的所有自建邮箱（不含第三方外部邮箱）</span></div></label>
+        <label class="mode-pill"><input type="radio" name="mode" value="selected" checked><span>仅指定范围</span></label>
+        <label class="mode-pill"><input type="radio" name="mode" value="all"><span>全部自建邮箱</span></label>
       </div>
       <div class="scope-panel" data-scope-panel>
-        <div class="rule-bar" data-rule-bar>尚未选择规则</div>
         <div class="rule-grid">
-          <div class="rule-block"><div class="sub-label">规则 2：按分组</div><div class="chip-grid">${groupChipsHtml}</div></div>
-          <div class="rule-block"><div class="sub-label">规则 3：按前缀（开头）</div><div class="chip-grid">${prefixChipsHtml}</div><input class="text-input mono" type="text" name="customPrefixes" data-custom-prefixes placeholder="自定义前缀，如 vip_" autocomplete="off"></div>
-          <div class="rule-block"><div class="sub-label">规则 4：按后缀（结尾）</div><div class="chip-grid">${suffixChipsHtml}</div><input class="text-input mono" type="text" name="customSuffixes" data-custom-suffixes placeholder="自定义后缀，如 example.org" autocomplete="off"></div>
+          <div class="rule-block"><div class="sub-label">分组</div><div class="chip-grid">${groupChipsHtml}</div></div>
+          <div class="rule-block"><div class="sub-label">前缀</div><div class="chip-grid">${prefixChipsHtml}</div><input class="text-input mono" type="text" name="customPrefixes" data-custom-prefixes placeholder="自定义前缀" autocomplete="off"></div>
+          <div class="rule-block"><div class="sub-label">后缀</div><div class="chip-grid">${suffixChipsHtml}</div><input class="text-input mono" type="text" name="customSuffixes" data-custom-suffixes placeholder="自定义后缀" autocomplete="off"></div>
         </div>
-        <details class="optional-box"><summary>高级：精确指定邮箱（可选）</summary>
+        <details class="optional-box"><summary>指定单个邮箱（可选）</summary><div class="optional-body">
         <div class="acc-toolbar">
-          <input class="text-input" type="search" data-acc-search placeholder="搜索邮箱、名称或分组...">
+          <input class="text-input" type="search" data-acc-search placeholder="搜索邮箱...">
           <button type="button" class="mini-btn" data-select-visible>全选可见</button>
-          <button type="button" class="mini-btn" data-clear-accounts>清空勾选</button>
+          <button type="button" class="mini-btn" data-clear-accounts>清空</button>
         </div>
-        <div class="acc-list">${accountRowsHtml}</div></details>
+        <div class="acc-list">${accountRowsHtml}</div></div></details>
       </div>
-    </div>
-    <p class="hint">分组、前缀和后缀是并集关系，均自动排除主账号。选择“全部自建邮箱”后无需再勾选规则。</p>`}
+    </div>`}
     ${extSectionHtml}
-    <p class="hint">本次授权不会替换旧授权。请在管理台「客户端授权」中调整或吊销旧授权。</p>
     <div class="actions"><button name="decision" value="approve" ${loadedAccounts === null && !extList.accounts.length ? 'disabled' : ''}>确认授权</button> <button name="decision" value="deny">拒绝</button></div></form>
     </main><p class="foot">Mail Hub MCP · ${escape(url.host)}</p>
     <script nonce="${nonce}">
@@ -313,7 +306,6 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
       const form=document.querySelector('form');if(!form)return;
       const panel=form.querySelector('[data-scope-panel]');
       const summary=form.querySelector('[data-scope-summary]');
-      const ruleBar=form.querySelector('[data-rule-bar]');
       const search=form.querySelector('[data-acc-search]');
       const customPrefixInput=form.querySelector('[data-custom-prefixes]');
       const customSuffixInput=form.querySelector('[data-custom-suffixes]');
@@ -328,14 +320,6 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
         const prefixes=[...new Set([...[...form.querySelectorAll('input[name="prefix"]:checked')].map(el=>el.value.toLowerCase()),...parseCustomPrefixes()])];
         const suffixes=[...new Set([...[...form.querySelectorAll('input[name="suffix"]:checked')].map(el=>el.value.toLowerCase()),...parseCustomSuffixes()])];
         const checkedAccounts=new Set([...form.querySelectorAll('input[name="account"]:checked')].map(el=>el.value));
-        if(ruleBar){
-          const parts=[];
-          for(const g of groups)parts.push('分组:'+g);
-          for(const p of prefixes)parts.push('前缀:'+p+'*');
-          for(const s of suffixes)parts.push('后缀:@'+s);
-          if(checkedAccounts.size)parts.push('指定 '+checkedAccounts.size+' 个邮箱');
-          ruleBar.textContent=parts.length ? '生效规则（满足任一）：'+parts.join(' 或 ') : '尚未选择规则：请勾选上方托管开关或任一分组 / 前缀 / 邮箱';
-        }
         let matched=0;
         for(const row of rows){
           const primary=row.dataset.primary==='1';
@@ -350,15 +334,15 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
           const badge=row.querySelector('[data-hit-badge]');
           if(badge){
             const reasons=[];
-            if(hitGroup)reasons.push('分组命中');
-            if(hitPrefix)reasons.push('前缀命中');
-            if(hitSuffix)reasons.push('后缀命中');
-            badge.textContent=reasons.join('·')||'规则命中';
+            if(hitGroup)reasons.push('分组');
+            if(hitPrefix)reasons.push('前缀');
+            if(hitSuffix)reasons.push('后缀');
+            badge.textContent=reasons.join('·')||'命中';
             badge.hidden=direct || reasons.length===0;
           }
         }
         if(summary){
-          summary.textContent=rows.length ? '当前命中 '+matched+' / '+rows.length+' 个自建邮箱' : '';
+          summary.textContent=rows.length ? '命中 '+matched+' / '+rows.length : '';
         }
       }
       function filterRows(){
@@ -491,7 +475,7 @@ export async function consent(req: Request, db: Store, oauth: OAuthHelpers) {
   if (grants.length > 0 && effectiveMode === 'selected') {
     ensure(
       accounts.length > 0 || groups.length > 0 || prefixes.length > 0 || suffixes.length > 0,
-      '仅指定范围模式下请至少勾选一个自建邮箱、分组或前缀',
+      '仅指定范围模式下请至少勾选一项分组、前缀、后缀或邮箱',
     )
   }
 

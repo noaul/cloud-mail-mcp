@@ -196,12 +196,12 @@ export const EXTERNAL_PERMISSION_LIST: ExternalPermissionMeta[] = [
   },
   {
     key: 'manage',
-    label: '已读 / 星标',
+    label: '已读星标',
     desc: '标记已读、未读或星标'
   },
   {
     key: 'draft',
-    label: '草稿与审批',
+    label: '草稿审批',
     desc: '保存草稿并提交网页发件审批'
   }
 ]

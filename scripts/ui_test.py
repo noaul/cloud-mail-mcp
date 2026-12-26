@@ -18,6 +18,7 @@ with sync_playwright() as p:
         errors=[]
         page.set_default_timeout(4000)
         state["settings"].update(pattern="mixed",startsWith="",randomLength=10)
+        ext_grants=[]
         posts=[]
         page.on("pageerror",lambda error: errors.append(str(error)))
         def intercept(route):
@@ -25,7 +26,7 @@ with sync_playwright() as p:
             if url.endswith('/api/state'):
                 route.fulfill(json=state)
             elif url.endswith('/api/externalList'):
-                route.fulfill(json=dict(configured=True,errors=[],grants=[],accounts=[
+                route.fulfill(json=dict(configured=True,errors=[],grants=ext_grants,accounts=[
                     dict(id='cn:1',email='cn@example.org',name='国内',unread=2),
                     dict(id='global:1',email='abroad@example.org',name='国外',unread=4)]))
             elif url.endswith('/api/signatures'):
@@ -36,7 +37,9 @@ with sync_playwright() as p:
                 posts.append(route.request.post_data_json)
                 route.fulfill(json={"html":"<p>预览标题</p>"})
             elif url.endswith('/api/externalGrant'):
-                posts.append(route.request.post_data_json)
+                payload=route.request.post_data_json
+                posts.append(payload)
+                ext_grants[:]=[g for g in ext_grants if g['clientId']!=payload['clientId']]+([payload] if payload.get('accounts') else [])
                 route.fulfill(json={'ok':True})
             elif url.endswith('/api/keys'):
                 posts.append(route.request.post_data_json)
@@ -78,26 +81,35 @@ with sync_playwright() as p:
             page.wait_for_timeout(160)
             assert page.evaluate("document.documentElement.scrollWidth")<=width, (width,tab)
             if tab=='clients':
+                assert '自建 · 全部邮箱' in page.locator('.client-list').inner_text()
+                assert '读取邮件' in page.locator('.client-list').inner_text()
                 page.get_by_role('button',name='编辑权限',exact=True).click()
+                chip_texts=[t.strip() for t in page.locator('#client-auth-form .perm-chip').all_inner_texts()]
+                assert chip_texts==['读取邮件','创建邮箱','管理邮箱','直接发信','附件访问','删除邮箱'], chip_texts
+                assert not page.locator('.rules-builder').is_visible()
                 page.locator('input[name="client-access-mode"][value="selected"]').check()
+                assert page.locator('.rules-builder').is_visible()
                 page.locator('.rule-chip').filter(has_text='归档').click()
-                page.get_by_placeholder('输入自定义开头前缀',exact=False).fill('MAN, root')
+                page.get_by_placeholder('自定义前缀',exact=True).fill('MAN, root')
                 save=page.get_by_role('button',name='保存授权',exact=True)
                 before=len(posts)
                 save.click()
-                page.get_by_text('还有未添加的分组或前缀',exact=False).wait_for()
+                page.get_by_text('还有未添加的分组、前缀或后缀',exact=False).wait_for()
                 assert len(posts)==before
                 page.get_by_role('button',name='添加前缀',exact=True).click()
-                assert '2 / 3' in page.locator('.scope-summary').inner_text()
+                assert '命中 2 / 3' in page.locator('.scope-summary').inner_text()
                 save.click()
                 save.wait_for(state='hidden')
                 assert len(posts)==before+1 and posts[-1]['groups']==['归档'] and posts[-1]['prefixes']==['man','root']
                 page.get_by_role('button',name='第三方授权',exact=True).click()
+                ext_chip_texts=[t.strip() for t in page.locator('#client-auth-form .perm-chip').all_inner_texts()]
+                assert ext_chip_texts==['读取邮件','附件访问','已读星标','草稿审批'], ext_chip_texts
                 page.locator('label').filter(has_text='cn@example.org').last.click()
-                page.locator('label').filter(has_text='读取邮件').last.click()
+                page.locator('#client-auth-form .perm-chip').filter(has_text='读取邮件').click()
                 page.get_by_role('button',name='保存授权',exact=True).click()
                 page.get_by_role('button',name='保存授权',exact=True).wait_for(state='hidden')
                 assert posts[-1]==dict(clientId='desktop',accounts=['cn:1'],permissions=['read'])
+                page.locator('.client-list').get_by_text('第三方 · cn@example.org',exact=True).wait_for()
             if tab=='external':
                 assert 'cn@example.org' in page.locator('body').inner_text()
                 assert '配置授权' not in page.locator('body').inner_text()

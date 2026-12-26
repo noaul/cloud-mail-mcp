@@ -20,9 +20,7 @@ import BaseModal from '../components/BaseModal.vue'
 import {
   ACCESS_MODE_META,
   EXTERNAL_PERMISSION_LIST,
-  EXTERNAL_PERMISSION_MAP,
   PERMISSION_LIST,
-  PERMISSION_MAP,
   type AccessMode,
   type AppState,
   type Client,
@@ -233,8 +231,138 @@ function accountEmailById(id: number): string {
 function kindLabel(kind: string): string {
   const k = (kind || '').toLowerCase()
   if (k === 'oauth') return 'OAuth'
-  if (k === 'token' || k === 'bearer') return 'Bearer 令牌'
+  if (k === 'token' || k === 'bearer') return '令牌'
   return kind || '客户端'
+}
+
+function formatShortDate(ts: number): string {
+  return formatDateTime(ts).slice(0, 10)
+}
+
+interface ClientCloudSummary {
+  scopeLabel: string
+  scopeTitle: string
+  scopeTone: 'warn' | 'accent'
+  permText: string
+  permTitle: string
+  hasDelete: boolean
+}
+
+function summarizeCloud(client: Client): ClientCloudSummary | null {
+  if (client.permissions.length === 0) return null
+  const orderedPerms = PERMISSION_LIST.filter((p) =>
+    client.permissions.includes(p.key)
+  )
+  const hasDelete = client.permissions.includes('delete')
+  const regularLabels = orderedPerms
+    .filter((p) => p.key !== 'delete')
+    .map((p) => p.label)
+  const allLabels = orderedPerms.map((p) => p.label)
+
+  let permText = ''
+  if (regularLabels.length === 5) {
+    permText = '全部常规权限'
+  } else if (regularLabels.length <= 3) {
+    permText = regularLabels.join(' · ')
+  } else {
+    permText = `${regularLabels.slice(0, 2).join(' · ')} 等 ${regularLabels.length} 项`
+  }
+
+  if (client.mode === 'all') {
+    return {
+      scopeLabel: '自建 · 全部邮箱',
+      scopeTitle: ACCESS_MODE_META.all.desc,
+      scopeTone: 'warn',
+      permText,
+      permTitle: allLabels.join('、'),
+      hasDelete
+    }
+  }
+
+  const rules: string[] = []
+  if (client.mode === 'managed') rules.push('托管邮箱')
+  for (const g of client.groups ?? []) rules.push(g)
+  for (const p of client.prefixes ?? []) rules.push(`${p}*`)
+  for (const s of client.suffixes ?? []) rules.push(`@${s}`)
+  if (client.accounts.length > 0) {
+    rules.push(
+      client.accounts.length === 1
+        ? accountEmailById(client.accounts[0])
+        : `指定 ${client.accounts.length} 个`
+    )
+  }
+
+  let ruleShort = '仅新建'
+  if (rules.length > 0 && rules.length <= 2) {
+    ruleShort = rules.join('、')
+  } else if (rules.length > 2) {
+    ruleShort = `${rules.slice(0, 2).join('、')} 等 ${rules.length} 项`
+  }
+
+  return {
+    scopeLabel: `自建 · ${ruleShort}`,
+    scopeTitle:
+      rules.length > 0
+        ? `命中规则：${rules.join(' / ')}`
+        : '仅该客户端自行创建的托管邮箱',
+    scopeTone: 'accent',
+    permText,
+    permTitle: allLabels.join('、'),
+    hasDelete
+  }
+}
+
+interface ClientExtSummary {
+  active: boolean
+  scopeLabel: string
+  scopeTitle: string
+  hasOffline: boolean
+  permText: string
+  permTitle: string
+}
+
+function summarizeExt(clientId: string): ClientExtSummary | null {
+  const grant = extGrantMap.value.get(clientId)
+  if (!hasAnyExtGrant(grant) || !grant) return null
+  if (!hasActiveExtGrant(grant)) {
+    return {
+      active: false,
+      scopeLabel: '第三方 · 未生效',
+      scopeTitle: '需同时配置外部邮箱账号与权限',
+      hasOffline: false,
+      permText: '',
+      permTitle: ''
+    }
+  }
+  const accLabels = grant.accounts.map(
+    (id) => extAccountMap.value.get(id)?.email || id
+  )
+  const hasOffline =
+    extLoaded.value && grant.accounts.some((id) => !extAccountMap.value.has(id))
+  const scopeLabel =
+    grant.accounts.length === 1
+      ? `第三方 · ${accLabels[0]}`
+      : `第三方 · ${grant.accounts.length} 个账号`
+
+  const orderedPerms = EXTERNAL_PERMISSION_LIST.filter((p) =>
+    grant.permissions.includes(p.key)
+  ).map((p) => p.label)
+
+  const permText =
+    orderedPerms.length === EXTERNAL_PERMISSION_LIST.length
+      ? '全部权限'
+      : orderedPerms.length <= 3
+        ? orderedPerms.join(' · ')
+        : `${orderedPerms.slice(0, 2).join(' · ')} 等 ${orderedPerms.length} 项`
+
+  return {
+    active: true,
+    scopeLabel,
+    scopeTitle: accLabels.join('、'),
+    hasOffline,
+    permText,
+    permTitle: orderedPerms.join('、')
+  }
 }
 
 function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
@@ -279,8 +407,6 @@ const formModal = reactive<{
   customPrefixInput: string
   customSuffixInput: string
   prefixQuery: string
-  accountQuery: string
-  onlyMatchedAccounts: boolean
   extAccounts: string[]
   extInitialOfflineIds: string[]
   extPermissions: ExternalPermission[]
@@ -303,8 +429,6 @@ const formModal = reactive<{
   customPrefixInput: '',
   customSuffixInput: '',
   prefixQuery: '',
-  accountQuery: '',
-  onlyMatchedAccounts: false,
   extAccounts: [],
   extInitialOfflineIds: [],
   extPermissions: [],
@@ -328,8 +452,6 @@ function openCreateClient() {
   formModal.customPrefixInput = ''
   formModal.customSuffixInput = ''
   formModal.prefixQuery = ''
-  formModal.accountQuery = ''
-  formModal.onlyMatchedAccounts = false
   formModal.extAccounts = []
   formModal.extInitialOfflineIds = []
   formModal.extPermissions = []
@@ -355,8 +477,6 @@ function openEditClient(client: Client, initialTab: 'cloud' | 'external' = 'clou
   formModal.customPrefixInput = ''
   formModal.customSuffixInput = ''
   formModal.prefixQuery = ''
-  formModal.accountQuery = ''
-  formModal.onlyMatchedAccounts = false
   syncExternalSelection(client.id)
   formModal.extQuery = ''
   formModal.extRegion = 'all'
@@ -438,28 +558,6 @@ const availableSuffixes = computed(() => {
   })).sort((a, b) => b.count - a.count || a.suffix.localeCompare(b.suffix))
 })
 
-function accountMatchReasons(acc: {
-  id: number
-  email: string
-  primary: boolean
-  managed: boolean
-  group: string
-}): string[] {
-  const reasons: string[] = []
-  if (formModal.mode === 'all') return ['全部自建']
-  if (formModal.mode === 'managed' && acc.managed) reasons.push('托管命中')
-  if (!acc.primary) {
-    if (acc.group && formModal.groups.includes(acc.group)) reasons.push('分组命中')
-    if (formModal.prefixes.length > 0) {
-      const local = emailPrefix(acc.email)
-      if (formModal.prefixes.some((p) => local.startsWith(p))) reasons.push('前缀命中')
-    }
-    if (formModal.suffixes.some((s) => emailSuffix(acc.email) === s)) reasons.push('后缀命中')
-  }
-  if (formModal.accounts.includes(acc.id)) reasons.push('精确勾选')
-  return reasons
-}
-
 function accountMatchedByRule(acc: {
   email: string
   primary: boolean
@@ -475,47 +573,29 @@ function accountMatchedByRule(acc: {
   return false
 }
 
-const includeManagedRule = computed({
-  get: () => formModal.mode === 'managed',
-  set: (checked: boolean) => {
-    formModal.mode = checked ? 'managed' : 'selected'
-  }
-})
-
 function selectRulesScope() {
   formModal.mode = 'selected'
 }
 
-const activeRuleChips = computed(() => {
-  const chips: { key: string; label: string; tone: string }[] = []
-  if (formModal.mode === 'managed') {
-    chips.push({ key: 'managed', label: '所有 MCP 托管邮箱', tone: 'badge-success' })
-  }
-  for (const g of formModal.groups) {
-    chips.push({ key: `group:${g}`, label: `分组：${g}`, tone: 'badge-info' })
-  }
-  for (const p of formModal.prefixes) {
-    chips.push({ key: `prefix:${p}`, label: `前缀：${p}*`, tone: 'badge-accent' })
-  }
-  for (const s of formModal.suffixes) {
-    chips.push({ key: `suffix:${s}`, label: `后缀：@${s}`, tone: 'badge-warning' })
-  }
-  if (formModal.accounts.length > 0) {
-    chips.push({
-      key: 'accounts',
-      label: `精确勾选 ${formModal.accounts.length} 个邮箱`,
-      tone: ''
-    })
-  }
-  return chips
-})
+const allStandardCloudSelected = computed(() =>
+  PERMISSION_LIST.filter((p) => !p.danger).every((p) =>
+    formModal.permissions.includes(p.key)
+  )
+)
 
-function clearAllScopeRules() {
-  formModal.mode = 'selected'
-  formModal.groups = []
-  formModal.prefixes = []
-  formModal.suffixes = []
-  formModal.accounts = []
+function selectStandardPermissions() {
+  const standard = PERMISSION_LIST.filter((p) => !p.danger).map((p) => p.key)
+  const hasDelete = formModal.permissions.includes('delete')
+  formModal.permissions = hasDelete ? [...standard, 'delete'] : standard
+}
+
+const allExtPermsSelected = computed(() =>
+  EXTERNAL_PERMISSION_LIST.every((p) => formModal.extPermissions.includes(p.key))
+)
+
+function selectAllExtPermissions() {
+  extTouched = true
+  formModal.extPermissions = EXTERNAL_PERMISSION_LIST.map((p) => p.key)
 }
 
 const matchedCloudCount = computed(() => {
@@ -532,21 +612,6 @@ const matchedCloudCount = computed(() => {
     }
   }
   return count
-})
-
-const filteredSelectableAccounts = computed(() => {
-  const q = formModal.accountQuery.trim().toLowerCase()
-  return props.state.accounts.filter((a) => {
-    if (formModal.onlyMatchedAccounts && accountMatchReasons(a).length === 0) {
-      return false
-    }
-    if (!q) return true
-    return (
-      a.email.toLowerCase().includes(q) ||
-      (a.name || '').toLowerCase().includes(q) ||
-      (a.group || '').toLowerCase().includes(q)
-    )
-  })
 })
 
 const modalOfflineExtIds = computed(() => {
@@ -582,12 +647,6 @@ function togglePermission(key: string) {
   const idx = formModal.permissions.indexOf(key)
   if (idx >= 0) formModal.permissions.splice(idx, 1)
   else formModal.permissions.push(key)
-}
-
-function toggleAccount(id: number) {
-  const idx = formModal.accounts.indexOf(id)
-  if (idx >= 0) formModal.accounts.splice(idx, 1)
-  else formModal.accounts.push(id)
 }
 
 function toggleGroup(group: string) {
@@ -650,14 +709,6 @@ function addCustomSuffix() {
     if (!formModal.suffixes.includes(suffix)) formModal.suffixes.push(suffix)
   }
   formModal.customSuffixInput = ''
-}
-
-function selectAllVisibleAccounts() {
-  const set = new Set(formModal.accounts)
-  for (const acc of filteredSelectableAccounts.value) {
-    set.add(acc.id)
-  }
-  formModal.accounts = Array.from(set)
 }
 
 function clearSelectedAccounts() {
@@ -762,7 +813,7 @@ async function submitClientForm() {
     formModal.suffixes.length === 0
   ) {
     formModal.tab = 'cloud'
-    toast.warning('仅指定范围模式下请至少勾选一个分组、前缀或具体邮箱')
+    toast.warning('请至少选择一项分组、前缀或后缀规则')
     return
   }
   if (
@@ -1030,150 +1081,88 @@ async function handleCleanupOAuth() {
           class="client-row"
         >
           <div class="client-main">
-            <div class="client-title-line">
+            <div class="client-head">
               <span class="client-name">{{ client.name }}</span>
-              <span class="badge">{{ kindLabel(client.kind) }}</span>
+              <span class="client-kind">{{ kindLabel(client.kind) }}</span>
               <span
-                v-if="client.permissions.length === 0"
-                class="badge"
+                class="client-date num"
+                :title="`创建于 ${formatDateTime(client.created)} · ID: ${client.id}`"
               >
-                自建：无权限
+                {{ formatShortDate(client.created) }}
               </span>
-              <span
-                v-else
-                class="badge"
-                :class="
-                  client.mode === 'all'
-                    ? 'badge-warning'
-                    : client.mode === 'managed'
-                      ? 'badge-success'
-                      : 'badge-accent'
-                "
-                :title="ACCESS_MODE_META[client.mode]?.desc"
-              >
-                自建：{{ ACCESS_MODE_META[client.mode]?.short || client.mode }}
-              </span>
-
-              <span
-                v-if="hasActiveExtGrant(extGrantMap.get(client.id))"
-                class="badge badge-info"
-              >
-                第三方：已授权 {{ extGrantMap.get(client.id)!.accounts.length }} 个
-              </span>
-              <span
-                v-else-if="hasAnyExtGrant(extGrantMap.get(client.id))"
-                class="badge badge-warning"
-              >
-                第三方：未生效
-              </span>
-              <span v-else class="badge">第三方：未授权</span>
             </div>
 
-            <!-- Cloud Mail scope details -->
-            <div v-if="client.permissions.length > 0" class="scope-line">
-              <span class="scope-tag">自建</span>
-              <div class="client-perms">
-                <span
-                  v-for="perm in client.permissions"
-                  :key="perm"
-                  class="badge"
-                  :class="
-                    perm === 'delete'
-                      ? state.settings.allowDelete
+            <div class="client-scopes">
+              <template v-for="cloud in [summarizeCloud(client)]" :key="'cloud'">
+                <div v-if="cloud" class="scope-group">
+                  <span
+                    class="scope-pill"
+                    :class="`scope-pill-${cloud.scopeTone}`"
+                    :title="cloud.scopeTitle"
+                  >
+                    {{ cloud.scopeLabel }}
+                  </span>
+                  <span
+                    v-if="cloud.permText"
+                    class="scope-perms"
+                    :title="cloud.permTitle"
+                  >
+                    {{ cloud.permText }}
+                  </span>
+                  <span
+                    v-if="cloud.hasDelete"
+                    class="badge"
+                    :class="
+                      state.settings.allowDelete
                         ? 'badge-danger'
                         : 'badge-warning'
-                      : ''
-                  "
-                  :title="PERMISSION_MAP[perm]?.desc"
-                >
-                  <span class="mono">{{ perm }}</span>
-                  <span>{{ PERMISSION_MAP[perm]?.label || perm }}</span>
-                </span>
-                <span
-                  v-for="grp in (client.mode !== 'all' ? client.groups ?? [] : []).slice(0, 4)"
-                  :key="`grp-${grp}`"
-                  class="badge badge-info"
-                >
-                  分组：{{ grp }}
-                </span>
-                <span
-                  v-if="client.mode !== 'all' && (client.groups?.length ?? 0) > 4"
-                  class="scope-accounts"
-                >
-                  等 {{ client.groups!.length }} 个分组
-                </span>
-                <span
-                  v-for="pre in (client.mode !== 'all' ? client.prefixes ?? [] : []).slice(0, 4)"
-                  :key="`pre-${pre}`"
-                  class="badge badge-accent mono"
-                >
-                  前缀：{{ pre }}*
-                </span>
-                <span
-                  v-if="client.mode !== 'all' && (client.prefixes?.length ?? 0) > 4"
-                  class="scope-accounts"
-                >
-                  等 {{ client.prefixes!.length }} 个前缀
-                </span>
-                <span
-                  v-if="
-                    (client.mode === 'selected' || client.mode === 'managed') &&
-                    client.accounts.length > 0
-                  "
-                  class="scope-accounts mono"
-                >
-                  {{
-                    client.accounts
-                      .slice(0, 3)
-                      .map(accountEmailById)
-                      .join('、')
-                  }}<template v-if="client.accounts.length > 3">
-                    等 {{ client.accounts.length }} 个
-                  </template>
-                </span>
-              </div>
-            </div>
-
-            <!-- External DaMail scope details -->
-            <div
-              v-if="hasAnyExtGrant(extGrantMap.get(client.id))"
-              class="scope-line"
-            >
-              <span class="scope-tag">第三方</span>
-              <div class="client-perms">
-                <span
-                  v-for="perm in extGrantMap.get(client.id)!.permissions"
-                  :key="`ext-${perm}`"
-                  class="badge badge-accent"
-                  :title="EXTERNAL_PERMISSION_MAP[perm]?.desc"
-                >
-                  <span class="mono">{{ perm }}</span>
-                  <span>{{ EXTERNAL_PERMISSION_MAP[perm]?.label || perm }}</span>
-                </span>
-                <span
-                  v-for="accId in extGrantMap.get(client.id)!.accounts.slice(0, 4)"
-                  :key="accId"
-                  class="badge"
-                  :class="extAccountMap.has(accId) ? '' : 'badge-warning'"
-                >
-                  <span>{{ regionOfId(accId).label }}</span>
-                  <span class="mono">
-                    {{ extAccountMap.get(accId)?.email || accId }}
+                    "
+                    :title="
+                      state.settings.allowDelete
+                        ? '已授予删除邮箱权限'
+                        : '已勾选删除权限（当前全局删除关闭）'
+                    "
+                  >
+                    删除邮箱
                   </span>
-                </span>
-                <span
-                  v-if="extGrantMap.get(client.id)!.accounts.length > 4"
-                  class="scope-accounts"
-                >
-                  等 {{ extGrantMap.get(client.id)!.accounts.length }} 个
-                </span>
-              </div>
-            </div>
+                </div>
+              </template>
 
-            <div class="client-meta">
-              <span class="num">创建于 {{ formatDateTime(client.created) }}</span>
-              <span class="meta-sep">·</span>
-              <span class="mono">ID: {{ client.id }}</span>
+              <template v-for="ext in [summarizeExt(client.id)]" :key="'ext'">
+                <div v-if="ext" class="scope-group">
+                  <span
+                    class="scope-pill"
+                    :class="ext.active ? 'scope-pill-info' : 'scope-pill-warn'"
+                    :title="ext.scopeTitle"
+                  >
+                    {{ ext.scopeLabel }}
+                  </span>
+                  <span
+                    v-if="ext.hasOffline"
+                    class="badge badge-warning"
+                    title="包含当前离线的外部邮箱账号"
+                  >
+                    含离线
+                  </span>
+                  <span
+                    v-if="ext.permText"
+                    class="scope-perms"
+                    :title="ext.permTitle"
+                  >
+                    {{ ext.permText }}
+                  </span>
+                </div>
+              </template>
+
+              <span
+                v-if="
+                  client.permissions.length === 0 &&
+                  !hasAnyExtGrant(extGrantMap.get(client.id))
+                "
+                class="scope-empty"
+              >
+                暂无生效权限
+              </span>
             </div>
           </div>
 
@@ -1188,7 +1177,7 @@ async function handleCleanupOAuth() {
             </button>
             <button
               type="button"
-              class="btn btn-sm"
+              class="btn btn-ghost btn-sm"
               @click="openEditClient(client, 'external')"
             >
               <Globe :size="13" />
@@ -1213,8 +1202,8 @@ async function handleCleanupOAuth() {
       :title="formModal.editingId ? '客户端授权设置' : '新建客户端令牌'"
       :subtitle="
         formModal.editingId
-          ? `${formModal.name}（${kindLabel(formModal.kind)}）`
-          : '令牌仅生成时显示一次，可同时配置自建与第三方邮箱权限'
+          ? `${formModal.name} · ${kindLabel(formModal.kind)}`
+          : '令牌仅生成后显示一次'
       "
       width="lg"
       :closable="!formModal.submitting"
@@ -1231,9 +1220,9 @@ async function handleCleanupOAuth() {
             id="client-name-input"
             v-model="formModal.name"
             type="text"
-            class="input"
+            class="input input-compact-h"
             required
-            placeholder="例如：Codex、Gemini、手机客户端"
+            placeholder="例如：Claude、Codex、Muse"
           />
         </div>
 
@@ -1249,7 +1238,7 @@ async function handleCleanupOAuth() {
             <span class="segmented-count">
               {{
                 formModal.permissions.length > 0
-                  ? `${formModal.permissions.length} 项权限`
+                  ? `${formModal.permissions.length} 项`
                   : '未启用'
               }}
             </span>
@@ -1265,8 +1254,8 @@ async function handleCleanupOAuth() {
             <span class="segmented-count">
               {{
                 formModal.extAccounts.length > 0
-                  ? `${formModal.extAccounts.length} 个账号`
-                  : '未授权'
+                  ? `${formModal.extAccounts.length} 个`
+                  : '未启用'
               }}
             </span>
           </button>
@@ -1277,20 +1266,30 @@ async function handleCleanupOAuth() {
           <div class="field">
             <div class="selected-head">
               <label class="field-label">功能权限</label>
-              <button
-                v-if="formModal.permissions.length > 0"
-                type="button"
-                class="btn btn-ghost btn-sm"
-                @click="formModal.permissions = []"
-              >
-                清空自建权限
-              </button>
+              <div class="picker-tools">
+                <button
+                  v-if="!allStandardCloudSelected"
+                  type="button"
+                  class="btn btn-ghost btn-xs"
+                  @click="selectStandardPermissions"
+                >
+                  全选常规
+                </button>
+                <button
+                  v-if="formModal.permissions.length > 0"
+                  type="button"
+                  class="btn btn-ghost btn-xs"
+                  @click="formModal.permissions = []"
+                >
+                  清空
+                </button>
+              </div>
             </div>
-            <div class="perm-grid">
+            <div class="perm-chip-grid perm-chip-grid-3">
               <label
                 v-for="item in PERMISSION_LIST"
                 :key="item.key"
-                class="perm-option"
+                class="perm-chip"
                 :class="{
                   checked: formModal.permissions.includes(item.key),
                   danger: item.danger
@@ -1301,13 +1300,7 @@ async function handleCleanupOAuth() {
                   :checked="formModal.permissions.includes(item.key)"
                   @change="togglePermission(item.key)"
                 />
-                <div class="perm-text">
-                  <div class="perm-head">
-                    <span class="perm-label">{{ item.label }}</span>
-                    <code class="mono perm-code">{{ item.key }}</code>
-                  </div>
-                  <div class="perm-desc">{{ item.desc }}</div>
-                </div>
+                <span>{{ item.label }}</span>
               </label>
             </div>
 
@@ -1316,25 +1309,23 @@ async function handleCleanupOAuth() {
                 formModal.permissions.includes('delete') &&
                 !state.settings.allowDelete
               "
-              class="callout callout-warning"
+              class="callout callout-warning callout-compact"
             >
-              <AlertTriangle :size="16" class="callout-icon" />
-              <div>
-                全局删除开关当前关闭，需在「系统设置」开启后 delete 权限才会生效。
-              </div>
+              <AlertTriangle :size="14" class="callout-icon" />
+              <div>需在「系统设置」开启全局删除后，删除邮箱权限才会生效。</div>
             </div>
           </div>
 
           <div v-if="formModal.permissions.length > 0" class="field">
             <div class="selected-head">
-              <label class="field-label">自建邮箱范围</label>
-              <span v-if="state.accounts.length > 0" class="scope-summary">
-                当前共命中 {{ matchedCloudCount }} / {{ state.accounts.length }} 个自建邮箱
+              <label class="field-label">授权范围</label>
+              <span v-if="state.accounts.length > 0" class="scope-summary num">
+                命中 {{ matchedCloudCount }} / {{ state.accounts.length }}
               </span>
             </div>
-            <div class="mode-list">
+            <div class="mode-grid">
               <label
-                class="mode-option"
+                class="mode-pill"
                 :class="{ checked: formModal.mode !== 'all' }"
               >
                 <input
@@ -1344,16 +1335,11 @@ async function handleCleanupOAuth() {
                   :checked="formModal.mode !== 'all'"
                   @change="selectRulesScope"
                 />
-                <div>
-                  <div class="mode-label">按筛选规则指定范围（推荐）</div>
-                  <div class="mode-desc">
-                    自由组合下方规则（满足任一条件即可访问），精准隔离可见邮箱
-                  </div>
-                </div>
+                <span>仅指定范围</span>
               </label>
 
               <label
-                class="mode-option"
+                class="mode-pill"
                 :class="{ checked: formModal.mode === 'all' }"
               >
                 <input
@@ -1363,12 +1349,7 @@ async function handleCleanupOAuth() {
                   :checked="formModal.mode === 'all'"
                   @change="formModal.mode = 'all'"
                 />
-                <div>
-                  <div class="mode-label">全部自建邮箱</div>
-                  <div class="mode-desc">
-                    包含主账号在内的所有自建邮箱（不含第三方外部邮箱）
-                  </div>
-                </div>
+                <span>全部自建邮箱</span>
               </label>
             </div>
           </div>
@@ -1377,54 +1358,56 @@ async function handleCleanupOAuth() {
             v-if="formModal.permissions.length > 0 && formModal.mode !== 'all'"
             class="rules-builder"
           >
-            <!-- Active rule summary bar -->
-            <div class="rules-summary-box">
-              <div class="rules-summary-head">
-                <span class="rules-summary-title">已生效筛选规则（满足任意一条即可访问）</span>
+            <div
+              v-if="formModal.mode === 'managed' || formModal.accounts.length > 0"
+              class="legacy-rule-bar"
+            >
+              <span
+                v-if="formModal.mode === 'managed'"
+                class="badge badge-success"
+              >
+                含全部托管邮箱
                 <button
-                  v-if="activeRuleChips.length > 0"
                   type="button"
-                  class="btn btn-ghost btn-sm"
-                  @click="clearAllScopeRules"
+                  class="chip-clear"
+                  aria-label="移除托管邮箱规则"
+                  @click="formModal.mode = 'selected'"
                 >
-                  清空全部规则
+                  ×
                 </button>
-              </div>
-              <div v-if="activeRuleChips.length > 0" class="rules-chip-bar">
-                <template v-for="(chip, idx) in activeRuleChips" :key="chip.key">
-                  <span v-if="idx > 0" class="rules-or">或</span>
-                  <span class="badge" :class="chip.tone">{{ chip.label }}</span>
-                </template>
-              </div>
-              <div v-else class="rule-empty">
-                当前未设置规则：请至少开启“包含所有托管邮箱”，或选择分组、前缀、精确邮箱中的任意一项。
-              </div>
+              </span>
+              <span
+                v-if="formModal.accounts.length > 0"
+                class="badge"
+              >
+                已指定 {{ formModal.accounts.length }} 个单个邮箱
+                <button
+                  type="button"
+                  class="chip-clear"
+                  aria-label="移除指定单个邮箱"
+                  @click="clearSelectedAccounts"
+                >
+                  ×
+                </button>
+              </span>
             </div>
 
-            <!-- Rule 1: Managed mailboxes shortcut -->
-            <label v-if="false" class="managed-rule-toggle" :class="{ checked: includeManagedRule }">
-              <input v-model="includeManagedRule" type="checkbox" />
-              <div>
-                <div class="mode-label">规则 1：包含所有 MCP 托管邮箱</div>
-                <div class="mode-desc">
-                  开启后自动涵盖所有通过 MCP 创建的托管地址；若只想授权指定分组或前缀，请取消勾选。
-                </div>
-              </div>
-            </label>
-
-            <!-- Rule 2: Group multi-select -->
-            <div class="field">
-              <div class="selected-head">
-                <label class="field-label">
-                  规则 2：按分组匹配（已选 {{ formModal.groups.length }} 个，不含主账号）
-                </label>
+            <!-- Column 1: Group -->
+            <div class="rule-col">
+              <div class="rule-col-head">
+                <span class="rule-col-title">
+                  分组
+                  <small v-if="formModal.groups.length > 0" class="num">
+                    ({{ formModal.groups.length }})
+                  </small>
+                </span>
                 <button
                   v-if="formModal.groups.length > 0"
                   type="button"
-                  class="btn btn-ghost btn-sm"
+                  class="btn btn-ghost btn-xs"
                   @click="formModal.groups = []"
                 >
-                  清空分组
+                  清空
                 </button>
               </div>
 
@@ -1444,51 +1427,54 @@ async function handleCleanupOAuth() {
                   <span class="chip-count num">{{ item.count }}</span>
                 </label>
               </div>
-              <div v-else class="rule-empty">暂无已有分组，可在下方预填分组名。</div>
+              <div v-else class="rule-empty">暂无分组</div>
 
               <div class="rule-add-row">
                 <input
                   v-model="formModal.customGroupInput"
                   type="text"
                   class="input input-compact rule-add-input"
-                  placeholder="输入自定义分组名（回车添加）"
+                  placeholder="自定义分组"
                   @keydown.enter.prevent="addCustomGroup"
                 />
                 <button
                   type="button"
-                  class="btn btn-sm"
+                  class="btn btn-xs"
+                  aria-label="添加分组"
                   :disabled="!formModal.customGroupInput.trim()"
                   @click="addCustomGroup"
                 >
-                  添加分组
+                  添加
                 </button>
               </div>
             </div>
 
-            <!-- Rule 3: Prefix multi-select -->
-            <div class="field">
-              <div class="selected-head">
-                <label class="field-label">
-                  规则 3：按前缀匹配（已选 {{ formModal.prefixes.length }} 个，匹配开头，不含主账号）
-                </label>
-                <div class="picker-tools">
-                  <input
-                    v-if="availablePrefixes.length > 8 || formModal.prefixQuery"
-                    v-model="formModal.prefixQuery"
-                    type="search"
-                    class="input input-compact"
-                    placeholder="筛选已有前缀..."
-                  />
-                  <button
-                    v-if="formModal.prefixes.length > 0"
-                    type="button"
-                    class="btn btn-ghost btn-sm"
-                    @click="formModal.prefixes = []"
-                  >
-                    清空前缀
-                  </button>
-                </div>
+            <!-- Column 2: Prefix -->
+            <div class="rule-col">
+              <div class="rule-col-head">
+                <span class="rule-col-title">
+                  前缀
+                  <small v-if="formModal.prefixes.length > 0" class="num">
+                    ({{ formModal.prefixes.length }})
+                  </small>
+                </span>
+                <button
+                  v-if="formModal.prefixes.length > 0"
+                  type="button"
+                  class="btn btn-ghost btn-xs"
+                  @click="formModal.prefixes = []"
+                >
+                  清空
+                </button>
               </div>
+
+              <input
+                v-if="availablePrefixes.length > 10 || formModal.prefixQuery"
+                v-model="formModal.prefixQuery"
+                type="search"
+                class="input input-compact rule-filter-input"
+                placeholder="筛选前缀..."
+              />
 
               <div v-if="availablePrefixes.length > 0" class="rule-chips">
                 <label
@@ -1496,7 +1482,6 @@ async function handleCleanupOAuth() {
                   :key="item.prefix"
                   class="rule-chip mono"
                   :class="{ checked: formModal.prefixes.includes(item.prefix) }"
-                  :title="`匹配所有以 ${item.prefix} 开头的非主自建邮箱`"
                 >
                   <input
                     type="checkbox"
@@ -1508,7 +1493,7 @@ async function handleCleanupOAuth() {
                 </label>
               </div>
               <div v-else class="rule-empty">
-                {{ formModal.prefixQuery ? '没有匹配的已有前缀。' : '暂无可选前缀，可在下方直接输入前缀。' }}
+                {{ formModal.prefixQuery ? '无匹配项' : '暂无前缀' }}
               </div>
 
               <div class="rule-add-row">
@@ -1516,35 +1501,40 @@ async function handleCleanupOAuth() {
                   v-model="formModal.customPrefixInput"
                   type="text"
                   class="input input-compact rule-add-input mono"
-                  placeholder="输入自定义开头前缀，支持逗号/空格分隔（如 vip, team_）"
+                  placeholder="自定义前缀"
                   @keydown.enter.prevent="addCustomPrefix"
                 />
                 <button
                   type="button"
-                  class="btn btn-sm"
+                  class="btn btn-xs"
+                  aria-label="添加前缀"
                   :disabled="!formModal.customPrefixInput.trim()"
                   @click="addCustomPrefix"
                 >
-                  添加前缀
+                  添加
                 </button>
               </div>
             </div>
 
-            <!-- Rule 4: Domain suffix multi-select -->
-            <div class="field rule-suffix-field">
-              <div class="selected-head">
-                <label class="field-label">
-                  规则 4：按后缀匹配（已选 {{ formModal.suffixes.length }} 个，不含主账号）
-                </label>
+            <!-- Column 3: Suffix -->
+            <div class="rule-col">
+              <div class="rule-col-head">
+                <span class="rule-col-title">
+                  后缀
+                  <small v-if="formModal.suffixes.length > 0" class="num">
+                    ({{ formModal.suffixes.length }})
+                  </small>
+                </span>
                 <button
                   v-if="formModal.suffixes.length > 0"
                   type="button"
-                  class="btn btn-ghost btn-sm"
+                  class="btn btn-ghost btn-xs"
                   @click="formModal.suffixes = []"
                 >
-                  清空后缀
+                  清空
                 </button>
               </div>
+
               <div v-if="availableSuffixes.length > 0" class="rule-chips">
                 <label
                   v-for="item in availableSuffixes"
@@ -1561,96 +1551,25 @@ async function handleCleanupOAuth() {
                   <span class="chip-count num">{{ item.count }}</span>
                 </label>
               </div>
+              <div v-else class="rule-empty">暂无后缀</div>
+
               <div class="rule-add-row">
                 <input
                   v-model="formModal.customSuffixInput"
                   type="text"
                   class="input input-compact rule-add-input mono"
-                  placeholder="输入邮箱后缀（如 example.org）"
+                  placeholder="自定义后缀"
                   @keydown.enter.prevent="addCustomSuffix"
                 />
                 <button
                   type="button"
-                  class="btn btn-sm"
+                  class="btn btn-xs"
+                  aria-label="添加后缀"
                   :disabled="!formModal.customSuffixInput.trim()"
                   @click="addCustomSuffix"
                 >
-                  添加后缀
+                  添加
                 </button>
-              </div>
-            </div>
-
-            <!-- Rule 4: Individual accounts picker -->
-            <div v-if="false" class="field">
-              <div class="selected-head">
-                <label class="field-label">
-                  规则 4：精确勾选自建邮箱（已选 {{ formModal.accounts.length }} 个，可含主账号）
-                </label>
-                <div class="picker-tools">
-                  <button
-                    type="button"
-                    class="btn btn-ghost btn-sm"
-                    :class="{ 'btn-active-filter': formModal.onlyMatchedAccounts }"
-                    @click="formModal.onlyMatchedAccounts = !formModal.onlyMatchedAccounts"
-                  >
-                    {{ formModal.onlyMatchedAccounts ? '显示全部' : '仅看已命中' }}
-                  </button>
-                  <button
-                    v-if="filteredSelectableAccounts.length > 0"
-                    type="button"
-                    class="btn btn-ghost btn-sm"
-                    @click="selectAllVisibleAccounts"
-                  >
-                    全选当前
-                  </button>
-                  <button
-                    v-if="formModal.accounts.length > 0"
-                    type="button"
-                    class="btn btn-ghost btn-sm"
-                    @click="clearSelectedAccounts"
-                  >
-                    清空勾选
-                  </button>
-                  <input
-                    v-model="formModal.accountQuery"
-                    type="search"
-                    class="input input-compact"
-                    placeholder="筛选自建邮箱..."
-                  />
-                </div>
-              </div>
-
-              <div v-if="state.accounts.length === 0" class="callout">
-                暂无可选邮箱，可先在「自建邮箱」页面创建。
-              </div>
-
-              <div v-else-if="filteredSelectableAccounts.length === 0" class="rule-empty">
-                当前筛选条件下无匹配邮箱。
-              </div>
-
-              <div v-else class="account-picker">
-                <label
-                  v-for="acc in filteredSelectableAccounts"
-                  :key="acc.id"
-                  class="account-check-row"
-                >
-                  <input
-                    type="checkbox"
-                    :checked="formModal.accounts.includes(acc.id)"
-                    @change="toggleAccount(acc.id)"
-                  />
-                  <span class="mono truncate">{{ acc.email }}</span>
-                  <span v-if="acc.primary" class="badge badge-accent">主账号</span>
-                  <span v-else-if="acc.managed" class="badge badge-success">托管</span>
-                  <span v-if="acc.group" class="badge">{{ acc.group }}</span>
-                  <span
-                    v-for="reason in accountMatchReasons(acc).filter((r) => r !== '精确勾选')"
-                    :key="reason"
-                    class="badge badge-info"
-                  >
-                    {{ reason }}
-                  </span>
-                </label>
               </div>
             </div>
           </div>
@@ -1660,17 +1579,15 @@ async function handleCleanupOAuth() {
         <template v-else>
           <div class="field">
             <div class="selected-head">
-              <label class="field-label">
-                外部邮箱账号（已选 {{ formModal.extAccounts.length }} 个）
-              </label>
+              <label class="field-label">功能权限</label>
               <div class="picker-tools">
                 <button
-                  v-if="filteredSelectableExtAccounts.length > 0"
+                  v-if="!allExtPermsSelected"
                   type="button"
-                  class="btn btn-ghost btn-sm"
-                  @click="selectAllVisibleExtAccounts"
+                  class="btn btn-ghost btn-xs"
+                  @click="selectAllExtPermissions"
                 >
-                  全选当前
+                  全选
                 </button>
                 <button
                   v-if="
@@ -1678,14 +1595,50 @@ async function handleCleanupOAuth() {
                     formModal.extPermissions.length > 0
                   "
                   type="button"
-                  class="btn btn-ghost btn-sm"
+                  class="btn btn-ghost btn-xs"
                   @click="clearExtSelection"
                 >
-                  清空第三方授权
+                  清空
+                </button>
+              </div>
+            </div>
+            <div class="perm-chip-grid perm-chip-grid-4">
+              <label
+                v-for="item in EXTERNAL_PERMISSION_LIST"
+                :key="item.key"
+                class="perm-chip"
+                :class="{ checked: formModal.extPermissions.includes(item.key) }"
+              >
+                <input
+                  type="checkbox"
+                  :checked="formModal.extPermissions.includes(item.key)"
+                  @change="toggleExtPermission(item.key)"
+                />
+                <span>{{ item.label }}</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="selected-head">
+              <label class="field-label">
+                外部邮箱
+                <span v-if="formModal.extAccounts.length > 0" class="scope-summary num">
+                  （已选 {{ formModal.extAccounts.length }}）
+                </span>
+              </label>
+              <div class="picker-tools">
+                <button
+                  v-if="filteredSelectableExtAccounts.length > 0"
+                  type="button"
+                  class="btn btn-ghost btn-xs"
+                  @click="selectAllVisibleExtAccounts"
+                >
+                  全选当前
                 </button>
                 <button
                   type="button"
-                  class="btn btn-ghost btn-sm"
+                  class="btn btn-ghost btn-xs"
                   :disabled="extLoading"
                   @click="loadExternal(true)"
                 >
@@ -1700,7 +1653,7 @@ async function handleCleanupOAuth() {
                 v-model="formModal.extQuery"
                 type="search"
                 class="input input-compact modal-search"
-                placeholder="筛选外部邮箱或名称..."
+                placeholder="搜索外部邮箱..."
               />
               <div class="segmented">
                 <button
@@ -1732,9 +1685,9 @@ async function handleCleanupOAuth() {
 
             <div
               v-if="extLoading && !extLoaded"
-              class="callout"
+              class="callout callout-compact"
             >
-              <Loader2 :size="15" class="spin callout-icon" />
+              <Loader2 :size="14" class="spin callout-icon" />
               <span>正在加载第三方邮箱列表...</span>
             </div>
 
@@ -1742,12 +1695,12 @@ async function handleCleanupOAuth() {
               v-else-if="
                 extAccounts.length === 0 && modalOfflineExtIds.length === 0
               "
-              class="callout"
+              class="callout callout-compact"
             >
               {{
                 extErrors.length > 0 || extRequestError
-                  ? '外部邮箱站点当前不可达，暂无法拉取在线列表。'
-                  : '暂无外部邮箱账号，请先在国内或国外 DaMail 站点添加邮箱。'
+                  ? '外部邮箱站点暂不可达。'
+                  : '暂无外部邮箱账号。'
               }}
             </div>
 
@@ -1789,33 +1742,6 @@ async function handleCleanupOAuth() {
                 <span v-if="acc.unread > 0" class="badge badge-info num">
                   {{ acc.unread }}
                 </span>
-              </label>
-            </div>
-          </div>
-
-          <div class="field">
-            <label class="field-label">
-              第三方邮箱权限（不支持直接发信与删除）
-            </label>
-            <div class="perm-grid">
-              <label
-                v-for="item in EXTERNAL_PERMISSION_LIST"
-                :key="item.key"
-                class="perm-option"
-                :class="{ checked: formModal.extPermissions.includes(item.key) }"
-              >
-                <input
-                  type="checkbox"
-                  :checked="formModal.extPermissions.includes(item.key)"
-                  @change="toggleExtPermission(item.key)"
-                />
-                <div class="perm-text">
-                  <div class="perm-head">
-                    <span class="perm-label">{{ item.label }}</span>
-                    <code class="mono perm-code">{{ item.key }}</code>
-                  </div>
-                  <div class="perm-desc">{{ item.desc }}</div>
-                </div>
               </label>
             </div>
           </div>
@@ -1960,19 +1886,32 @@ async function handleCleanupOAuth() {
   gap: 8px;
 }
 
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Authorized Clients List — Clean Focal Hierarchy */
 .client-list {
   display: flex;
   flex-direction: column;
 }
 
 .client-row {
-  padding: 16px 18px;
+  padding: 13px 18px;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 14px;
   flex-wrap: wrap;
+  transition: background-color 0.14s ease;
+}
+
+.client-row:hover {
+  background: var(--bg-hover);
 }
 
 .client-row:last-child {
@@ -1984,13 +1923,13 @@ async function handleCleanupOAuth() {
   min-width: 240px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
-.client-title-line {
+.client-head {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -1998,162 +1937,118 @@ async function handleCleanupOAuth() {
   font-size: 14.5px;
   font-weight: 600;
   color: var(--text-primary);
+  line-height: 1.3;
 }
 
-.scope-line {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.scope-tag {
+.client-kind {
   font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-muted);
-  min-width: 38px;
-  padding-top: 3px;
-  flex-shrink: 0;
-}
-
-.scope-accounts {
-  font-size: 12px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-muted);
   color: var(--text-secondary);
 }
 
-.client-perms {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.client-meta {
+.client-date {
   font-size: 12px;
   color: var(--text-muted);
+}
+
+.client-scopes {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 6px 16px;
   flex-wrap: wrap;
 }
 
-.meta-sep {
-  opacity: 0.5;
+.scope-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.scope-group + .scope-group::before {
+  content: '';
+  width: 1px;
+  height: 12px;
+  background: var(--border-default);
+  margin-right: 4px;
+}
+
+.scope-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scope-pill-accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+[data-theme='dark'] .scope-pill-accent {
+  color: color-mix(in srgb, var(--accent) 64%, #ffffff);
+}
+
+.scope-pill-warn {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.scope-pill-info {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.scope-perms {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.scope-empty {
+  font-size: 12.5px;
+  color: var(--text-muted);
 }
 
 .client-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
   flex-shrink: 0;
 }
 
-.toolbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.rules-builder {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  padding: 14px;
-  border-radius: 12px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-subtle);
-}
-
-.rules-builder > .rules-summary-box,
-.rules-builder > .managed-rule-toggle {
-  grid-column: 1 / -1;
-}
-
-.rules-builder > .field {
-  min-width: 0;
-  padding: 9px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 9px;
-  background: var(--bg-subtle);
-}
-
-.rules-builder > .field .field-label {
-  font-size: 12px;
-  line-height: 1.35;
-}
-
-.rules-builder > .field .rule-chips {
-  max-height: 72px;
-  padding: 4px;
-}
-
-.rules-summary-box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 9px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-}
-
-.rules-summary-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.rules-summary-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-
-.rules-chip-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.rules-or {
-  font-size: 11.5px;
-  color: var(--text-muted);
-}
-
-.managed-rule-toggle {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  cursor: pointer;
-}
-
-.managed-rule-toggle.checked {
-  border-color: var(--accent-border);
-  background: color-mix(in srgb, var(--accent) 6%, var(--bg-surface));
-}
-
-.managed-rule-toggle input {
-  margin-top: 3px;
-  accent-color: var(--accent);
-}
-
-.btn-active-filter {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-}
-
+/* Compact Authorization Form Modal */
 .modal-form {
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  gap: 12px;
+}
+
+.input-compact-h {
+  height: 33px;
+}
+
+.btn-xs {
+  height: 25px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+
+.callout-compact {
+  padding: 7px 11px;
+  font-size: 12px;
 }
 
 .scope-tabs {
@@ -2164,118 +2059,224 @@ async function handleCleanupOAuth() {
 
 .scope-tabs .segmented-btn {
   justify-content: center;
-  padding: 7px 10px;
-}
-
-.perm-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.perm-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.perm-label {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.perm-code {
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.perm-desc {
-  font-size: 12px;
-  color: var(--text-muted);
-  line-height: 1.4;
-}
-
-.mode-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.mode-option {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 9px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-subtle);
-  cursor: pointer;
-}
-
-.mode-option.checked {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-}
-
-.mode-option input[type='radio'] {
-  margin-top: 3px;
-  accent-color: var(--accent);
-}
-
-.mode-label {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.mode-desc {
-  font-size: 12px;
-  color: var(--text-muted);
-  margin-top: 2px;
+  padding: 6px 10px;
 }
 
 .selected-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .scope-summary {
   font-size: 12px;
+  font-weight: 400;
   color: var(--text-muted);
+}
+
+/* 4-character Compact Permission Chips */
+.perm-chip-grid {
+  display: grid;
+  gap: 7px;
+}
+
+.perm-chip-grid-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.perm-chip-grid-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.perm-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.perm-chip:hover {
+  border-color: var(--accent-border);
+}
+
+.perm-chip.checked {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.perm-chip.danger.checked {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.perm-chip input[type='checkbox'] {
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.perm-chip.danger input[type='checkbox'] {
+  accent-color: var(--danger);
+}
+
+/* 2-column Compact Scope Mode Selector */
+.mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mode-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.mode-pill:hover {
+  border-color: var(--accent-border);
+}
+
+.mode-pill.checked {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.mode-pill input[type='radio'] {
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+/* 3-column Compact Rules Builder */
+.rules-builder {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.legacy-rule-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.chip-clear {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0.75;
+}
+
+.chip-clear:hover {
+  opacity: 1;
+}
+
+.rule-col {
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.rule-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 22px;
+}
+
+.rule-col-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.rule-col-title small {
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-left: 2px;
+}
+
+.rule-filter-input {
+  width: 100%;
+  height: 27px;
+  font-size: 12px;
 }
 
 .rule-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  max-height: 112px;
+  align-content: flex-start;
+  gap: 5px;
+  min-height: 58px;
+  max-height: 86px;
   overflow-y: auto;
-  padding: 6px;
+  padding: 5px;
   border: 1px solid var(--border-subtle);
-  border-radius: 9px;
-  background: var(--bg-subtle);
-}
-
-.rule-suffix-field {
-  grid-column: 3;
+  border-radius: 8px;
+  background: var(--bg-surface);
 }
 
 .rule-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
+  gap: 5px;
+  padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  font-size: 12.5px;
+  background: var(--bg-subtle);
+  font-size: 12px;
   cursor: pointer;
+  max-width: 100%;
+}
+
+.rule-chip span:first-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .rule-chip.checked {
@@ -2286,15 +2287,26 @@ async function handleCleanupOAuth() {
 
 .rule-chip input[type='checkbox'] {
   accent-color: var(--accent);
+  width: 13px;
+  height: 13px;
   margin: 0;
+  flex-shrink: 0;
 }
 
 .chip-count {
   font-size: 11px;
   color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .rule-empty {
+  flex: 1;
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--border-subtle);
+  border-radius: 8px;
   font-size: 12px;
   color: var(--text-muted);
 }
@@ -2302,12 +2314,17 @@ async function handleCleanupOAuth() {
 .rule-add-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
+  margin-top: auto;
 }
 
 .rule-add-input {
   flex: 1;
+  min-width: 0;
   width: auto;
+  height: 28px;
+  padding: 4px 8px;
+  font-size: 12px;
 }
 
 .picker-tools {
@@ -2327,12 +2344,12 @@ async function handleCleanupOAuth() {
 
 .modal-search {
   flex: 1;
-  min-width: 160px;
+  min-width: 150px;
 }
 
 .input-compact {
   height: 30px;
-  width: 190px;
+  width: 180px;
   font-size: 12.5px;
 }
 
@@ -2352,10 +2369,10 @@ async function handleCleanupOAuth() {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 9px;
+  padding: 6px 9px;
   border-radius: 7px;
   cursor: pointer;
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
 .account-check-row:hover {
@@ -2396,18 +2413,19 @@ async function handleCleanupOAuth() {
   flex-wrap: wrap;
 }
 
-@media (max-width: 560px) {
-  .scope-tabs {
+@media (max-width: 620px) {
+  .perm-chip-grid-3,
+  .perm-chip-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rules-builder {
     grid-template-columns: 1fr;
   }
   .input-compact {
     width: 100%;
   }
-  .rules-builder {
-    grid-template-columns: 1fr;
-  }
-  .rule-suffix-field {
-    grid-column: auto;
+  .scope-pill {
+    max-width: 220px;
   }
 }
 </style>
